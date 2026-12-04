@@ -599,3 +599,62 @@ revoke execute on function public.feed_posts, public.profile_stats, public.story
 grant execute on function public.feed_posts, public.profile_stats, public.story_tray, public.start_direct,
   public.create_group, public.add_group_members, public.mark_read, public.get_inbox, public.has_lock_pin,
   public.set_lock_pin, public.verify_lock_pin, public.can_view, public.is_member to authenticated;
+
+-- =========================================================
+-- LOCKDOWN (applied after initial release)
+-- =========================================================
+revoke execute on function public.handle_new_user(), public.follows_set_status(), public.profiles_after_privacy_change(),
+  public.notes_single_active(), public.messages_after_insert(), public.notify_like(), public.notify_comment(),
+  public.notify_follow(), public.follows_cleanup() from public, anon, authenticated;
+
+-- Server-controlled timestamps (clients cannot backdate or extend expiry)
+create or replace function public.force_server_times()
+returns trigger language plpgsql set search_path = public as $$
+begin
+  new.created_at := now();
+  if tg_table_name in ('stories','notes') then new.expires_at := now() + interval '24 hours'; end if;
+  return new;
+end $$;
+revoke execute on function public.force_server_times() from public, anon, authenticated;
+create trigger posts_server_time before insert on public.posts for each row execute function public.force_server_times();
+create trigger comments_server_time before insert on public.comments for each row execute function public.force_server_times();
+create trigger likes_server_time before insert on public.likes for each row execute function public.force_server_times();
+create trigger stories_server_time before insert on public.stories for each row execute function public.force_server_times();
+create trigger notes_server_time before insert on public.notes for each row execute function public.force_server_times();
+create trigger messages_server_time before insert on public.messages for each row execute function public.force_server_times();
+create trigger period_server_time before insert on public.period_entries for each row execute function public.force_server_times();
+create or replace function public.story_views_server_time()
+returns trigger language plpgsql set search_path = public as $$
+begin new.viewed_at := now(); return new; end $$;
+revoke execute on function public.story_views_server_time() from public, anon, authenticated;
+create trigger story_views_server_time before insert on public.story_views for each row execute function public.story_views_server_time();
+
+-- Only the columns users are meant to change
+revoke update on public.posts from authenticated, anon;
+grant update (caption) on public.posts to authenticated;
+revoke update on public.follows from authenticated, anon;
+grant update (status) on public.follows to authenticated;
+revoke update on public.conversations from authenticated, anon;
+grant update (title) on public.conversations to authenticated;
+revoke update on public.conversation_members from authenticated, anon;
+grant update (status, is_locked) on public.conversation_members to authenticated;
+revoke update on public.notifications from authenticated, anon;
+grant update (is_read) on public.notifications to authenticated;
+revoke update on public.profiles from authenticated, anon;
+grant update (username, full_name, bio, avatar_path, is_private, ghost_mode, dm_font, dm_theme,
+  notif_likes, notif_comments, notif_follows, notif_messages) on public.profiles to authenticated;
+revoke update on public.period_entries from authenticated, anon;
+grant update (start_date, end_date, flow, note) on public.period_entries to authenticated;
+
+create or replace function public.mark_read(p_conv uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_ts timestamptz;
+begin
+  if not public.is_member(p_conv) then raise exception 'not a member'; end if;
+  select greatest(now(), coalesce(max(created_at), now())) into v_ts from messages where conversation_id = p_conv;
+  insert into conversation_reads (conversation_id, user_id, last_read_at) values (p_conv, auth.uid(), v_ts)
+  on conflict (conversation_id, user_id) do update set last_read_at = excluded.last_read_at;
+  if not coalesce((select ghost_mode from profiles where id = auth.uid()), false) then
+    update conversation_members set seen_at = v_ts where conversation_id = p_conv and user_id = auth.uid();
+  end if;
+end $$;
