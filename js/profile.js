@@ -1,0 +1,507 @@
+// Profile, edit profile, followers, search, notifications, settings, period tracker.
+import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy, timeAgo, debounce,
+  avatar, signUrls, uploadFile, searchUsers, userRow } from './core.js';
+import { setPinDialog } from './dm.js';
+import { refreshBadges, applyMe } from './app.js';
+
+// ---------- grid ----------
+function gridPaginate(grid, scope, userId, cleanups) {
+  let cursor = null, done = false, loading = false;
+  const sentinel = h('div', { class: 'sentinel' }, h('div', { class: 'spinner' }));
+  grid.after(sentinel);
+  async function more() {
+    if (loading || done) return;
+    loading = true;
+    const { data, error } = await sb.rpc('feed_posts', { p_scope: scope, p_before: cursor, p_limit: 24, p_user: userId });
+    loading = false;
+    if (error) { done = true; sentinel.remove(); return fail(error); }
+    if (!cursor && !data.length) grid.append(h('p', { class: 'muted center pad span-all' }, scope === 'user_reels' ? 'No reels yet' : scope === 'explore' ? 'Nothing to explore yet' : 'No posts yet'));
+    const get = await signUrls(data.map(p => p.media[0].path));
+    data.forEach(p => {
+      const m = p.media[0];
+      const thumb = m.type === 'video'
+        ? h('video', { muted: true, playsinline: true, preload: 'metadata', src: get(m.path) + '#t=0.1' })
+        : h('img', { src: get(m.path), alt: '', loading: 'lazy' });
+      grid.append(h('a', { href: '#/p/' + p.id, class: 'tile' }, thumb,
+        p.kind === 'reel' || m.type === 'video' ? h('span', { class: 'tile-ic' }, icon('reels', 18))
+          : p.media.length > 1 ? h('span', { class: 'tile-ic' }, icon('grid', 16)) : null));
+    });
+    if (data.length) cursor = data[data.length - 1].created_at;
+    if (data.length < 24) { done = true; sentinel.remove(); }
+  }
+  const io = new IntersectionObserver(e => { if (e[0].isIntersecting) more(); }, { rootMargin: '500px' });
+  io.observe(sentinel);
+  cleanups.push(() => io.disconnect());
+  more();
+}
+
+// ---------- profile ----------
+export async function viewProfile(root, cleanups, username) {
+  const { data: p, error } = await sb.from('profiles').select('*').eq('username', username.toLowerCase()).maybeSingle();
+  if (error) return fail(error);
+  if (!p) { root.append(h('p', { class: 'muted center pad' }, 'This account does not exist.')); return; }
+  const isMe = p.id === state.me.id;
+  const { data: st, error: e2 } = await sb.rpc('profile_stats', { p_user: p.id });
+  if (e2) return fail(e2);
+  const s = st[0];
+  const canView = isMe || !p.is_private || s.i_follow === 'accepted';
+
+  const stat = (n, label, fn) => h('button', { class: 'stat', onclick: fn, disabled: !fn }, h('strong', {}, n.toLocaleString()), h('span', { class: 'small' }, label));
+  const followBtn = h('button', { class: 'btn grow' });
+  function drawFollow() {
+    const f = s.i_follow;
+    followBtn.className = 'btn grow ' + (f ? 'ghost' : 'primary');
+    followBtn.textContent = f === 'accepted' ? 'Following' : f === 'pending' ? 'Requested' : s.follows_me === 'accepted' ? 'Follow back' : 'Follow';
+  }
+  followBtn.onclick = async () => {
+    if (s.i_follow) {
+      if (s.i_follow === 'accepted' && !await confirmDialog(`Unfollow ${p.username}?`, 'Unfollow')) return;
+      const { error: err } = await sb.from('follows').delete().eq('follower_id', state.me.id).eq('following_id', p.id);
+      if (err) return fail(err);
+      if (s.i_follow === 'accepted') s.followers--;
+      s.i_follow = null;
+    } else {
+      const { data, error: err } = await sb.from('follows').insert({ follower_id: state.me.id, following_id: p.id }).select('status').single();
+      if (err) return fail(err);
+      s.i_follow = data.status;
+      if (data.status === 'accepted') s.followers++;
+    }
+    go(location.hash);
+  };
+  drawFollow();
+
+  const actions = isMe
+    ? h('div', { class: 'row gap-s' }, h('a', { class: 'btn ghost grow', href: '#/edit' }, 'Edit profile'), h('a', { class: 'btn ghost grow', href: '#/settings' }, 'Settings'))
+    : h('div', { class: 'row gap-s' }, followBtn,
+        h('button', { class: 'btn ghost grow', onclick: async () => {
+          const { data, error: err } = await sb.rpc('start_direct', { p_other: p.id });
+          if (err) return fail(err);
+          go('#/c/' + data);
+        } }, 'Message'));
+
+  root.append(h('section', { class: 'profile' },
+    h('div', { class: 'profile-top' }, h('h2', {}, p.username, p.is_private ? icon('lock', 16, 'muted') : null)),
+    h('div', { class: 'profile-head' }, avatar(p.avatar_path, 86),
+      h('div', { class: 'stats' },
+        stat(s.posts, s.posts === 1 ? 'post' : 'posts'),
+        stat(s.followers, s.followers === 1 ? 'follower' : 'followers', canView ? () => followList(p, 'followers') : null),
+        stat(s.following, 'following', canView ? () => followList(p, 'following') : null))),
+    p.full_name ? h('div', { class: 'strong' }, p.full_name) : null,
+    p.bio ? h('p', { class: 'bio' }, p.bio) : null,
+    !isMe && s.follows_me === 'accepted' ? h('p', { class: 'muted small' }, 'Follows you') : null,
+    actions));
+
+  if (isMe) {
+    const q = h('input', { type: 'search', class: 'input', placeholder: 'Search for friends' });
+    const res = h('div', { class: 'list' });
+    q.oninput = debounce(async () => {
+      try {
+        const users = await searchUsers(q.value, 8);
+        await signUrls(users.map(u => u.avatar_path));
+        res.replaceChildren(...users.map(u => h('a', { href: '#/u/' + u.username }, userRow(u))));
+      } catch (e) { fail(e); }
+    });
+    root.append(h('div', { class: 'pad-x' }, q, res));
+  }
+
+  if (!canView) {
+    root.append(h('div', { class: 'private-gate' }, icon('lock', 40), h('strong', {}, 'This account is private'),
+      h('p', { class: 'muted' }, 'Follow this account to see their posts, reels and stories.')));
+    return;
+  }
+  let tab = 'user';
+  const tabs = h('div', { class: 'tabs icon-tabs' });
+  const holder = h('div');
+  root.append(tabs, holder);
+  const drawTab = () => {
+    tabs.replaceChildren(
+      h('button', { class: 'tab' + (tab === 'user' ? ' on' : ''), 'aria-label': 'Posts', onclick: () => { tab = 'user'; drawTab(); } }, icon('grid', 22)),
+      h('button', { class: 'tab' + (tab === 'user_reels' ? ' on' : ''), 'aria-label': 'Reels', onclick: () => { tab = 'user_reels'; drawTab(); } }, icon('reels', 22)));
+    const grid = h('div', { class: 'grid' });
+    holder.replaceChildren(grid);
+    gridPaginate(grid, tab, p.id, cleanups);
+  };
+  drawTab();
+}
+
+async function followList(p, which) {
+  const list = h('div', { class: 'list' }, h('div', { class: 'spinner' }));
+  const m = modal(which === 'followers' ? 'Followers' : 'Following', list);
+  const isMe = p.id === state.me.id;
+  const col = which === 'followers' ? 'follower_id' : 'following_id';
+  const fk = which === 'followers' ? 'follows_follower_id_fkey' : 'follows_following_id_fkey';
+  const { data, error } = await sb.from('follows').select(`${col}, profiles!${fk}(id,username,full_name,avatar_path)`)
+    .eq(which === 'followers' ? 'following_id' : 'follower_id', p.id).eq('status', 'accepted').order('created_at', { ascending: false }).limit(500);
+  if (error) return fail(error);
+  await signUrls(data.map(r => r.profiles.avatar_path));
+  list.replaceChildren(...(data.length ? data.map(r => {
+    const u = r.profiles;
+    const btn = isMe ? h('button', { class: 'btn ghost small', onclick: async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const q = which === 'followers'
+        ? sb.from('follows').delete().eq('follower_id', u.id).eq('following_id', state.me.id)
+        : sb.from('follows').delete().eq('follower_id', state.me.id).eq('following_id', u.id);
+      const { error: err } = await q;
+      if (err) return fail(err);
+      e.target.closest('a').remove();
+    } }, which === 'followers' ? 'Remove' : 'Unfollow') : null;
+    return h('a', { href: '#/u/' + u.username, onclick: () => m.close() }, userRow(u, btn));
+  }) : [h('p', { class: 'muted center' }, 'No one yet')]));
+}
+
+// ---------- edit profile ----------
+export async function viewEdit(root) {
+  const me = state.me;
+  let newAvatar = null;
+  const av = avatar(me.avatar_path, 90);
+  const pick = h('input', { type: 'file', accept: 'image/*', class: 'hidden' });
+  pick.onchange = () => {
+    newAvatar = pick.files[0]; if (!newAvatar) return;
+    av.querySelector('img').src = URL.createObjectURL(newAvatar); av.classList.remove('empty');
+  };
+  const name = h('input', { class: 'input', maxlength: 60, value: me.full_name });
+  const user = h('input', { class: 'input', maxlength: 30, value: me.username, autocapitalize: 'off' });
+  const userHint = h('span', { class: 'small muted' });
+  const bio = h('textarea', { class: 'input', maxlength: 300, rows: 4 }); bio.value = me.bio;
+  const save = h('button', { class: 'btn primary block' }, 'Save');
+  user.oninput = debounce(async () => {
+    const v = user.value.trim().toLowerCase();
+    if (v === me.username) return userHint.textContent = '';
+    const { data } = await sb.rpc('username_available', { p_username: v });
+    userHint.textContent = data ? 'Available' : 'Not available (3-30 characters: a-z, 0-9, dot, underscore)';
+    userHint.className = 'small ' + (data ? 'ok-text' : 'danger-text');
+  }, 350);
+  save.onclick = async () => {
+    try {
+      busy(save, true, 'Saving...');
+      const patch = { full_name: name.value.trim(), username: user.value.trim().toLowerCase(), bio: bio.value.trim() };
+      if (newAvatar) patch.avatar_path = await uploadFile(newAvatar);
+      const { data, error } = await sb.from('profiles').update(patch).eq('id', me.id).select().single();
+      if (error) throw error.code === '23505' ? new Error('That username is taken') : error.code === '23514' ? new Error('Username: 3-30 characters, a-z, 0-9, dot or underscore') : error;
+      if (newAvatar && me.avatar_path) sb.storage.from('media').remove([me.avatar_path]);
+      applyMe(data); toast('Profile saved'); go('#/u/' + data.username);
+    } catch (e) { busy(save, false); fail(e); }
+  };
+  root.append(h('div', { class: 'pad col gap' },
+    h('div', { class: 'col center gap-s' }, av, h('button', { class: 'link-btn strong', onclick: () => pick.click() }, 'Change photo'), pick,
+      me.avatar_path ? h('button', { class: 'link-btn danger-text small', onclick: async () => {
+        const { data, error } = await sb.from('profiles').update({ avatar_path: null }).eq('id', me.id).select().single();
+        if (error) return fail(error);
+        sb.storage.from('media').remove([me.avatar_path]); applyMe(data); go('#/edit');
+      } }, 'Remove photo') : null),
+    h('label', { class: 'field' }, h('span', {}, 'Name'), name),
+    h('label', { class: 'field' }, h('span', {}, 'Username'), user, userHint),
+    h('label', { class: 'field' }, h('span', {}, 'Bio'), bio),
+    save));
+}
+
+// ---------- search / explore ----------
+export async function viewSearch(root, cleanups) {
+  const q = h('input', { type: 'search', class: 'input', placeholder: 'Search people' });
+  const res = h('div', { class: 'list' });
+  const grid = h('div', { class: 'grid' });
+  root.append(h('div', { class: 'pad-x pad-top' }, q, res), h('h3', { class: 'section-title' }, 'Explore'), grid);
+  setTimeout(() => q.focus(), 50);
+  q.oninput = debounce(async () => {
+    try {
+      const users = await searchUsers(q.value);
+      await signUrls(users.map(u => u.avatar_path));
+      res.replaceChildren(...(q.value.trim() && !users.length ? [h('p', { class: 'muted center' }, 'No accounts found')] :
+        users.map(u => h('a', { href: '#/u/' + u.username }, userRow(u)))));
+    } catch (e) { fail(e); }
+  });
+  gridPaginate(grid, 'explore', null, cleanups);
+}
+
+// ---------- notifications + follow requests ----------
+export async function viewNotifications(root) {
+  const reqBox = h('div');
+  const list = h('div', { class: 'list pad-x' }, h('div', { class: 'spinner' }));
+  root.append(h('h2', { class: 'pad-x pad-top' }, 'Notifications'), reqBox, list);
+
+  const { data: reqs, error: e1 } = await sb.from('follows').select('follower_id,created_at,profiles!follows_follower_id_fkey(id,username,full_name,avatar_path)')
+    .eq('following_id', state.me.id).eq('status', 'pending').order('created_at', { ascending: false });
+  if (e1) return fail(e1);
+  await signUrls(reqs.map(r => r.profiles.avatar_path));
+  if (reqs.length) reqBox.append(h('h3', { class: 'section-title' }, `Follow requests (${reqs.length})`),
+    h('div', { class: 'list pad-x' }, reqs.map(r => {
+      const row = userRow(r.profiles, h('div', { class: 'row gap-s' },
+        h('button', { class: 'btn primary small', onclick: async () => {
+          const { error } = await sb.from('follows').update({ status: 'accepted' }).eq('follower_id', r.follower_id).eq('following_id', state.me.id);
+          if (error) return fail(error);
+          row.replaceWith(userRow(r.profiles, h('span', { class: 'muted small' }, 'Accepted')));
+        } }, 'Confirm'),
+        h('button', { class: 'btn ghost small', onclick: async () => {
+          const { error } = await sb.from('follows').delete().eq('follower_id', r.follower_id).eq('following_id', state.me.id);
+          if (error) return fail(error);
+          row.remove();
+        } }, 'Delete')));
+      return row;
+    })));
+
+  const { data, error } = await sb.from('notifications')
+    .select('id,type,body,post_id,is_read,created_at,actor:profiles!notifications_actor_id_fkey(username,avatar_path)')
+    .eq('user_id', state.me.id).neq('type', 'follow_request').order('created_at', { ascending: false }).limit(100);
+  if (error) return fail(error);
+  await signUrls(data.map(n => n.actor.avatar_path));
+  const text = { like: 'liked your post.', comment: 'commented: ', follow: 'started following you.', follow_accept: 'accepted your follow request.' };
+  list.replaceChildren(...(data.length ? data.map(n => h('a', { href: n.post_id ? '#/p/' + n.post_id : '#/u/' + n.actor.username, class: 'notif' + (n.is_read ? '' : ' unread') },
+    avatar(n.actor.avatar_path, 44),
+    h('p', { class: 'grow' }, h('strong', {}, n.actor.username), ' ', text[n.type], n.type === 'comment' ? n.body : '', ' ',
+      h('span', { class: 'muted small' }, timeAgo(n.created_at)))))
+    : [h('p', { class: 'muted center pad' }, 'No notifications yet')]));
+  if (data.some(n => !n.is_read)) {
+    await sb.from('notifications').update({ is_read: true }).eq('user_id', state.me.id).eq('is_read', false);
+    refreshBadges();
+  }
+}
+
+// ---------- settings ----------
+export async function viewSettings(root) {
+  const me = state.me;
+  const { data: { user } } = await sb.auth.getUser();
+  const toggle = (label, desc, key) => {
+    const input = h('input', { type: 'checkbox', class: 'switch' }); input.checked = !!me[key];
+    input.onchange = async () => {
+      const { data, error } = await sb.from('profiles').update({ [key]: input.checked }).eq('id', me.id).select().single();
+      if (error) { input.checked = !input.checked; return fail(error); }
+      applyMe(data);
+      if (key === 'is_private' && !input.checked) toast('Your account is public. Pending requests were accepted.');
+    };
+    return h('label', { class: 'setting' }, h('div', { class: 'grow' }, h('div', {}, label), desc ? h('div', { class: 'muted small' }, desc) : null), input);
+  };
+  const select = (label, key, options) => {
+    const sel = h('select', { class: 'input' }, options.map(([v, t]) => h('option', { value: v, selected: me[key] === v }, t)));
+    sel.onchange = async () => {
+      const { data, error } = await sb.from('profiles').update({ [key]: sel.value }).eq('id', me.id).select().single();
+      if (error) return fail(error);
+      applyMe(data); drawPreview();
+    };
+    return h('label', { class: 'setting' }, h('div', { class: 'grow' }, label), sel);
+  };
+  const preview = h('div');
+  function drawPreview() {
+    preview.replaceChildren(h('div', { class: `chat preview-chat font-${state.me.dm_font} theme-${state.me.dm_theme}` },
+      h('div', { class: 'msgs' },
+        h('div', { class: 'msg theirs' }, h('div', { class: 'bubble' }, 'Are we still on for tonight?')),
+        h('div', { class: 'msg mine' }, h('div', { class: 'bubble' }, 'Yes, see you at eight.')))));
+  }
+  drawPreview();
+  const link = (label, fn, danger) => h('button', { class: 'setting link' + (danger ? ' danger-text' : ''), onclick: fn }, h('span', { class: 'grow' }, label), icon('back', 18, 'flip'));
+
+  let permState = 'Notification' in window ? Notification.permission : 'unsupported';
+  const permBtn = h('button', { class: 'btn ghost small', disabled: permState !== 'default', onclick: async () => {
+    permState = await Notification.requestPermission();
+    permBtn.textContent = permState === 'granted' ? 'Allowed' : 'Blocked'; permBtn.disabled = true;
+  } }, permState === 'granted' ? 'Allowed' : permState === 'denied' ? 'Blocked in browser' : permState === 'unsupported' ? 'Not supported' : 'Allow');
+
+  root.append(h('div', { class: 'settings' },
+    h('h2', { class: 'pad-x pad-top' }, 'Settings'),
+    h('h3', { class: 'section-title' }, 'Account'),
+    h('div', { class: 'group' },
+      h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('div', {}, 'Email'), h('div', { class: 'muted small' }, user?.email || ''))),
+      link('Edit profile', () => go('#/edit')),
+      link('Change password', changePassword),
+      link('Log out', async () => { await sb.auth.signOut(); }, true)),
+    h('h3', { class: 'section-title' }, 'Privacy'),
+    h('div', { class: 'group' },
+      toggle('Private account', 'Only approved followers see your posts, reels, stories and notes.', 'is_private'),
+      toggle('Ghost mode', 'Watch stories without appearing in viewer lists, and read messages without sending "Seen".', 'ghost_mode'),
+      link('Locked chats PIN', () => setPinDialog(false)),
+      h('p', { class: 'muted small pad-x' }, 'To open locked chats, long-press the app name at the top, or the Messages title.')),
+    h('h3', { class: 'section-title' }, 'Notifications'),
+    h('div', { class: 'group' },
+      toggle('Likes', null, 'notif_likes'), toggle('Comments', null, 'notif_comments'),
+      toggle('New followers', null, 'notif_follows'), toggle('Messages', 'Show an alert for new messages while the app is open in the background.', 'notif_messages'),
+      h('div', { class: 'setting' }, h('div', { class: 'grow' }, 'Device alerts'), permBtn)),
+    h('h3', { class: 'section-title' }, 'Chats'),
+    h('div', { class: 'group' },
+      select('Message font', 'dm_font', [['system', 'Default'], ['serif', 'Serif'], ['mono', 'Monospace'], ['rounded', 'Rounded']]),
+      select('Chat theme', 'dm_theme', [['default', 'Default'], ['midnight', 'Midnight'], ['forest', 'Forest'], ['sand', 'Sand'], ['rose', 'Rose']]),
+      preview),
+    h('h3', { class: 'section-title' }, 'Health'),
+    h('div', { class: 'group' }, link('Period tracker', () => go('#/period')))));
+}
+
+function changePassword() {
+  const p1 = h('input', { class: 'input', type: 'password', minlength: 8, placeholder: 'New password (min 8 characters)', autocomplete: 'new-password' });
+  const p2 = h('input', { class: 'input', type: 'password', placeholder: 'Repeat new password', autocomplete: 'new-password' });
+  const btn = h('button', { class: 'btn primary block', type: 'submit' }, 'Update password');
+  const form = h('form', { class: 'col gap' }, p1, p2, btn);
+  const m = modal('Change password', form);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (p1.value.length < 8) return toast('Password must be at least 8 characters', 'error');
+    if (p1.value !== p2.value) return toast('Passwords do not match', 'error');
+    busy(btn, true);
+    const { error } = await sb.auth.updateUser({ password: p1.value });
+    busy(btn, false);
+    if (error) return fail(error);
+    m.close(); toast('Password updated');
+  };
+}
+
+// ---------- period tracker ----------
+const DAY = 86400000;
+const toDate = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const diffDays = (a, b) => Math.round((a - b) / DAY);
+
+export async function viewPeriod(root) {
+  let entries = [], prefs = { cycle_length: 28, period_length: 5 };
+  let month = new Date(); month.setDate(1);
+  const summary = h('div', { class: 'card' });
+  const cal = h('div', { class: 'card' });
+  const listEl = h('div', { class: 'list' });
+  root.append(h('div', { class: 'pad col gap' },
+    h('h2', {}, 'Period tracker'),
+    h('p', { class: 'muted small' }, 'Private to you. Predictions are estimates based on your logged cycles.'),
+    summary, cal, logForm(), h('h3', {}, 'History'), listEl, settingsCard()));
+
+  async function load() {
+    const [{ data, error }, { data: pr }] = await Promise.all([
+      sb.from('period_entries').select('*').order('start_date', { ascending: false }).limit(48),
+      sb.from('user_private').select('cycle_length,period_length').eq('user_id', state.me.id).maybeSingle(),
+    ]);
+    if (error) return fail(error);
+    entries = data; if (pr) prefs = pr;
+    draw();
+  }
+  function stats() {
+    const starts = entries.map(e => toDate(e.start_date)).sort((a, b) => a - b);
+    const gaps = [];
+    for (let i = 1; i < starts.length; i++) { const g = diffDays(starts[i], starts[i - 1]); if (g >= 20 && g <= 45) gaps.push(g); }
+    const recent = gaps.slice(-6);
+    const cycle = recent.length ? Math.round(recent.reduce((a, b) => a + b, 0) / recent.length) : prefs.cycle_length;
+    const lens = entries.filter(e => e.end_date).map(e => diffDays(toDate(e.end_date), toDate(e.start_date)) + 1).slice(0, 6);
+    const plen = lens.length ? Math.round(lens.reduce((a, b) => a + b, 0) / lens.length) : prefs.period_length;
+    const last = starts[starts.length - 1] || null;
+    const predicted = [];
+    if (last) { let n = addDays(last, cycle); const today = new Date(); today.setHours(0, 0, 0, 0);
+      while (n < today) n = addDays(n, cycle);
+      for (let i = 0; i < 3; i++) predicted.push(addDays(n, i * cycle)); }
+    return { cycle, plen, last, predicted, basedOn: recent.length };
+  }
+  function dayClasses(d, st) {
+    const t = d.getTime(), cls = [];
+    for (const e of entries) {
+      const s = toDate(e.start_date).getTime();
+      const end = e.end_date ? toDate(e.end_date).getTime() : (diffDays(new Date(), toDate(e.start_date)) < 10 ? Math.min(Date.now(), s + (st.plen - 1) * DAY) : s + (st.plen - 1) * DAY);
+      if (t >= s && t <= end) cls.push('period');
+    }
+    for (const p of st.predicted) {
+      const s = p.getTime();
+      if (t >= s && t < s + st.plen * DAY && !cls.includes('period')) cls.push('predicted');
+      const ov = addDays(p, -14).getTime();
+      if (t === ov) cls.push('ovulation');
+      else if (t >= ov - 5 * DAY && t <= ov + DAY) cls.push('fertile');
+    }
+    if (iso(d) === iso(new Date())) cls.push('today');
+    return cls.join(' ');
+  }
+  function draw() {
+    const st = stats();
+    const next = st.predicted[0];
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const ongoing = entries.find(e => !e.end_date && diffDays(today, toDate(e.start_date)) < 15);
+    summary.replaceChildren(
+      ongoing ? h('div', {}, h('div', { class: 'big' }, `Day ${diffDays(today, toDate(ongoing.start_date)) + 1}`), h('div', { class: 'muted' }, 'of your current period'))
+        : next ? h('div', {}, h('div', { class: 'big' }, diffDays(next, today) === 0 ? 'Today' : `${diffDays(next, today)} days`),
+            h('div', { class: 'muted' }, 'until your next period (' + next.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ')'))
+        : h('div', { class: 'muted' }, 'Log your first period to see predictions.'),
+      h('div', { class: 'row gap wrap small muted pad-top' },
+        h('span', {}, `Average cycle: ${st.cycle} days`), h('span', {}, `Average period: ${st.plen} days`),
+        h('span', {}, st.basedOn ? `Based on ${st.basedOn} cycle${st.basedOn > 1 ? 's' : ''}` : 'Using your default cycle length')));
+
+    const first = new Date(month), startPad = (first.getDay() + 6) % 7;
+    const daysIn = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < startPad; i++) cells.push(h('span'));
+    for (let d = 1; d <= daysIn; d++) {
+      const date = new Date(month.getFullYear(), month.getMonth(), d);
+      cells.push(h('button', { class: 'cal-day ' + dayClasses(date, st), onclick: () => dayAction(date) }, String(d)));
+    }
+    cal.replaceChildren(
+      h('div', { class: 'row between' },
+        h('button', { class: 'icon-btn', onclick: () => { month = new Date(month.getFullYear(), month.getMonth() - 1, 1); draw(); } }, icon('back', 20)),
+        h('strong', {}, month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })),
+        h('button', { class: 'icon-btn', onclick: () => { month = new Date(month.getFullYear(), month.getMonth() + 1, 1); draw(); } }, icon('back', 20, 'flip'))),
+      h('div', { class: 'cal' }, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => h('span', { class: 'cal-head' }, d)), cells),
+      h('div', { class: 'legend small' },
+        h('span', {}, h('i', { class: 'period' }), 'Period'), h('span', {}, h('i', { class: 'predicted' }), 'Predicted'),
+        h('span', {}, h('i', { class: 'fertile' }), 'Fertile window'), h('span', {}, h('i', { class: 'ovulation' }), 'Ovulation (est.)')));
+
+    listEl.replaceChildren(...(entries.length ? entries.map(e => {
+      const len = e.end_date ? diffDays(toDate(e.end_date), toDate(e.start_date)) + 1 : null;
+      return h('div', { class: 'user-row' }, icon('calendar', 20, 'muted'),
+        h('div', { class: 'grow' },
+          h('div', { class: 'strong' }, toDate(e.start_date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }),
+            e.end_date ? ' - ' + toDate(e.end_date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ' - ongoing'),
+          h('div', { class: 'muted small' }, [len ? `${len} days` : null, e.flow ? e.flow + ' flow' : null, e.note].filter(Boolean).join(' · '))),
+        !e.end_date ? h('button', { class: 'btn ghost small', onclick: async () => {
+          const end = iso(new Date()) < e.start_date ? e.start_date : iso(new Date());
+          const { error } = await sb.from('period_entries').update({ end_date: end }).eq('id', e.id);
+          if (error) return fail(error); load();
+        } }, 'End today') : null,
+        h('button', { class: 'icon-btn small', 'aria-label': 'Delete entry', onclick: async () => {
+          if (!await confirmDialog('Delete this entry?', 'Delete')) return;
+          const { error } = await sb.from('period_entries').delete().eq('id', e.id);
+          if (error) return fail(error); load();
+        } }, icon('trash', 16)));
+    }) : [h('p', { class: 'muted center' }, 'No entries yet')]));
+  }
+  function dayAction(date) {
+    const d = iso(date);
+    const inside = entries.find(e => d >= e.start_date && (!e.end_date || d <= e.end_date));
+    const ongoing = entries.find(e => !e.end_date && d >= e.start_date);
+    const acts = [];
+    if (date > new Date()) return toast('You can only log past or current days');
+    if (ongoing && !inside?.end_date) acts.push({ label: 'Period ended on ' + date.toLocaleDateString(), run: async () => {
+      const { error } = await sb.from('period_entries').update({ end_date: d }).eq('id', ongoing.id); if (error) return fail(error); load(); } });
+    if (!inside) acts.push({ label: 'Period started on ' + date.toLocaleDateString(), run: async () => {
+      const { error } = await sb.from('period_entries').insert({ start_date: d }); if (error) return fail(error); load(); } });
+    if (inside) acts.push({ label: 'Delete this period entry', danger: true, run: async () => {
+      const { error } = await sb.from('period_entries').delete().eq('id', inside.id); if (error) return fail(error); load(); } });
+    if (acts.length) sheet(acts);
+  }
+  function logForm() {
+    const start = h('input', { class: 'input', type: 'date', required: true, max: iso(new Date()) });
+    const end = h('input', { class: 'input', type: 'date', max: iso(new Date()) });
+    const flow = h('select', { class: 'input' }, h('option', { value: '' }, 'Flow (optional)'), ['light', 'medium', 'heavy'].map(f => h('option', { value: f }, f)));
+    const note = h('input', { class: 'input', maxlength: 300, placeholder: 'Note (optional)' });
+    const btn = h('button', { class: 'btn primary block', type: 'submit' }, 'Log period');
+    const form = h('form', { class: 'card col gap' }, h('strong', {}, 'Log a period'),
+      h('div', { class: 'row gap-s' }, h('label', { class: 'field grow' }, h('span', {}, 'Start'), start), h('label', { class: 'field grow' }, h('span', {}, 'End (optional)'), end)),
+      flow, note, btn);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (end.value && end.value < start.value) return toast('End date is before start date', 'error');
+      busy(btn, true);
+      const { error } = await sb.from('period_entries').insert({ start_date: start.value, end_date: end.value || null, flow: flow.value || null, note: note.value.trim() || null });
+      busy(btn, false);
+      if (error) return fail(error);
+      form.reset(); toast('Logged'); load();
+    };
+    return form;
+  }
+  function settingsCard() {
+    const cyc = h('input', { class: 'input', type: 'number', min: 20, max: 45 });
+    const len = h('input', { class: 'input', type: 'number', min: 1, max: 10 });
+    const btn = h('button', { class: 'btn ghost', type: 'submit' }, 'Save defaults');
+    sb.from('user_private').select('cycle_length,period_length').eq('user_id', state.me.id).maybeSingle().then(({ data }) => {
+      if (data) { cyc.value = data.cycle_length; len.value = data.period_length; }
+    });
+    const form = h('form', { class: 'card col gap' }, h('strong', {}, 'Defaults'),
+      h('p', { class: 'muted small' }, 'Used until you have logged at least two cycles.'),
+      h('div', { class: 'row gap-s' }, h('label', { class: 'field grow' }, h('span', {}, 'Cycle length (days)'), cyc), h('label', { class: 'field grow' }, h('span', {}, 'Period length (days)'), len)), btn);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const { error } = await sb.from('user_private').update({ cycle_length: +cyc.value, period_length: +len.value }).eq('user_id', state.me.id);
+      if (error) return fail(error);
+      prefs = { cycle_length: +cyc.value, period_length: +len.value }; toast('Saved'); draw();
+    };
+    return form;
+  }
+  load();
+}

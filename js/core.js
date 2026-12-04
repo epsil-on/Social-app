@@ -1,0 +1,273 @@
+// Core: Supabase client, shared state, DOM helpers, media, dialogs.
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { SUPABASE_URL, SUPABASE_KEY, APP_NAME } from './config.js';
+
+export { APP_NAME };
+
+// Storage that survives environments where localStorage is blocked
+const memStore = new Map();
+const safeStorage = {
+  getItem(k) { try { return localStorage.getItem(k); } catch { return memStore.get(k) ?? null; } },
+  setItem(k, v) { try { localStorage.setItem(k, v); } catch { memStore.set(k, v); } },
+  removeItem(k) { try { localStorage.removeItem(k); } catch { memStore.delete(k); } },
+};
+
+export const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: { storage: safeStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+});
+
+export const state = {
+  me: null,            // my profile row
+  lockUnlocked: false, // locked chats revealed for this session
+  unreadDM: 0,
+  unreadNotif: 0,
+};
+
+// ---------- DOM ----------
+export function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k === 'html') el.innerHTML = v; // only used with trusted icon markup
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k in el && typeof v !== 'string') el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : String(kid));
+  }
+  return el;
+}
+
+const P = {
+  home: '<path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1z"/>',
+  reels: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M3 8h18M8 3l3 5M14 3l3 5"/><path d="m10 12 5 3-5 3z"/>',
+  plus: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="M12 8v8M8 12h8"/>',
+  send: '<path d="M22 3 11 14"/><path d="M22 3 15 21l-4-7-7-4z"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+  heart: '<path d="M12 21s-7.5-4.6-9.5-9.3C1 8 3.5 4.5 7 4.5c2 0 3.6 1.1 5 3 1.4-1.9 3-3 5-3 3.5 0 6 3.5 4.5 7.2C19.5 16.4 12 21 12 21z"/>',
+  comment: '<path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.2A8.5 8.5 0 1 1 21 12z"/>',
+  bell: '<path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  back: '<path d="M15 18 9 12l6-6"/>',
+  more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  unlock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  users: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6"/><path d="M16 4a4 4 0 0 1 0 8M22 21c0-3-1.5-5-4-5.7"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  grid: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
+  volume: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
+  mute: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="m22 9-6 6M16 9l6 6"/>',
+  play: '<path d="m7 4 13 8-13 8z"/>',
+  pause: '<path d="M7 4h4v16H7zM14 4h4v16h-4z"/>',
+  music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  note: '<path d="M4 5h16v11H9l-5 4z"/>',
+  edit2: '<path d="M4 20h16"/>',
+};
+export function icon(name, size = 24, cls = '') {
+  return h('span', { class: 'ic ' + cls, 'aria-hidden': 'true',
+    html: `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${P[name] || ''}</svg>` });
+}
+
+export function go(hash) { if (location.hash === hash) window.dispatchEvent(new HashChangeEvent('hashchange')); else location.hash = hash; }
+
+export function debounce(fn, ms = 250) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+
+export function timeAgo(ts) {
+  const s = Math.max(1, Math.floor((Date.now() - new Date(ts).getTime()) / 1000));
+  if (s < 60) return s + 's';
+  if (s < 3600) return Math.floor(s / 60) + 'm';
+  if (s < 86400) return Math.floor(s / 3600) + 'h';
+  if (s < 604800) return Math.floor(s / 86400) + 'd';
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: s > 31536000 ? 'numeric' : undefined });
+}
+export function clock(ts) { return new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); }
+export function plural(n, word) { return `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`; }
+
+export function longPress(el, fn, ms = 700) {
+  let t;
+  const start = (e) => { t = setTimeout(() => { t = null; fn(e); }, ms); };
+  const cancel = () => { if (t) clearTimeout(t); t = null; };
+  el.addEventListener('pointerdown', start);
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => el.addEventListener(ev, cancel));
+  el.addEventListener('contextmenu', e => e.preventDefault());
+}
+
+// ---------- feedback ----------
+export function toast(msg, kind = '') {
+  const t = h('div', { class: 'toast ' + kind }, msg);
+  document.body.append(t);
+  requestAnimationFrame(() => t.classList.add('show'));
+  setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, 2800);
+}
+export function errMsg(e) { return e?.message || e?.error_description || String(e); }
+export function fail(e) { console.error(e); toast(errMsg(e), 'error'); }
+
+export function modal(title, body, { onClose, wide } = {}) {
+  const close = () => { wrap.remove(); onClose && onClose(); };
+  const wrap = h('div', { class: 'modal-wrap', onclick: (e) => { if (e.target === wrap) close(); } },
+    h('div', { class: 'modal' + (wide ? ' wide' : '') },
+      h('div', { class: 'modal-head' }, h('strong', {}, title),
+        h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, icon('x', 20))),
+      h('div', { class: 'modal-body' }, body)));
+  document.body.append(wrap);
+  return { close, el: wrap };
+}
+export function confirmDialog(text, okLabel = 'Confirm', danger = true) {
+  return new Promise(res => {
+    const m = modal('Confirm', [
+      h('p', { class: 'muted' }, text),
+      h('div', { class: 'row end gap' },
+        h('button', { class: 'btn ghost', onclick: () => { m.close(); res(false); } }, 'Cancel'),
+        h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), onclick: () => { m.close(); res(true); } }, okLabel)),
+    ], { onClose: () => res(false) });
+  });
+}
+export function sheet(actions) {
+  const m = modal('', h('div', { class: 'sheet' }, actions.map(a =>
+    h('button', { class: 'sheet-item' + (a.danger ? ' danger' : ''), onclick: () => { m.close(); a.run(); } }, a.label))));
+  return m;
+}
+export function busy(btn, on, label) {
+  if (on) { btn.dataset.label = btn.textContent; btn.disabled = true; btn.textContent = label || 'Please wait...'; }
+  else { btn.disabled = false; btn.textContent = btn.dataset.label || btn.textContent; }
+}
+
+// ---------- media ----------
+const urlCache = new Map();
+export async function signUrls(paths) {
+  const now = Date.now();
+  const need = [...new Set(paths.filter(p => p && !(urlCache.get(p)?.exp > now)))];
+  for (let i = 0; i < need.length; i += 100) {
+    const chunk = need.slice(i, i + 100);
+    const { data, error } = await sb.storage.from('media').createSignedUrls(chunk, 3600);
+    if (error) { console.error(error); continue; }
+    data.forEach(d => { if (d.signedUrl) urlCache.set(d.path, { url: d.signedUrl, exp: now + 55 * 60 * 1000 }); });
+  }
+  return (p) => urlCache.get(p)?.url || '';
+}
+export async function mediaUrl(path) { if (!path) return ''; return (await signUrls([path]))(path); }
+
+export function kindOf(file) {
+  const t = (file.type || '').split(';')[0];
+  if (t.startsWith('image/')) return 'image';
+  if (t.startsWith('video/')) return 'video';
+  if (t.startsWith('audio/')) return 'audio';
+  return null;
+}
+const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4',
+  'video/webm': 'webm', 'video/quicktime': 'mov', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a',
+  'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/webm': 'webm', 'audio/wav': 'wav' };
+const MAX_BYTES = 50 * 1024 * 1024;
+
+async function shrinkImage(file) {
+  const t = file.type.split(';')[0];
+  if (t === 'image/gif' || file.size < 400 * 1024) return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.86));
+    return blob && blob.size < file.size ? new File([blob], 'image.jpg', { type: 'image/jpeg' }) : file;
+  } catch { return file; }
+}
+
+export async function uploadFile(file) {
+  if (kindOf(file) === 'image') file = await shrinkImage(file);
+  const type = (file.type || '').split(';')[0];
+  if (!EXT[type]) throw new Error('Unsupported file type: ' + (type || 'unknown'));
+  if (file.size > MAX_BYTES) throw new Error('File is larger than 50 MB');
+  const path = `${state.me.id}/${crypto.randomUUID()}.${EXT[type]}`;
+  const { error } = await sb.storage.from('media').upload(path, file, { contentType: type, upsert: false });
+  if (error) throw error;
+  return path;
+}
+
+export function avatar(path, size = 32, ringCls = '') {
+  const img = h('img', { alt: '', loading: 'lazy' });
+  const el = h('div', { class: 'av ' + ringCls, style: `width:${size}px;height:${size}px` }, img);
+  if (path) mediaUrl(path).then(u => { if (u) img.src = u; else el.classList.add('empty'); });
+  else el.classList.add('empty');
+  return el;
+}
+
+// Autoplay muted videos when on screen, pause when off
+export const videoObserver = new IntersectionObserver(entries => {
+  for (const e of entries) {
+    const v = e.target;
+    if (e.isIntersecting && e.intersectionRatio > 0.6) v.play().catch(() => {});
+    else v.pause();
+  }
+}, { threshold: [0, 0.6, 1] });
+
+export function mediaEl(item, { autoplay = true, controls = false, cls = '' } = {}) {
+  if (item.type === 'video') {
+    const v = h('video', { class: cls, playsinline: true, muted: true, loop: true, preload: 'metadata', controls });
+    v.muted = true;
+    mediaUrl(item.path).then(u => { v.src = u; });
+    if (autoplay) videoObserver.observe(v);
+    v.addEventListener('click', () => { v.muted = !v.muted; if (v.paused) v.play().catch(() => {}); });
+    return v;
+  }
+  if (item.type === 'audio') {
+    const a = h('audio', { controls: true, preload: 'metadata', class: cls });
+    mediaUrl(item.path).then(u => { a.src = u; });
+    return a;
+  }
+  const img = h('img', { class: cls, alt: '', loading: 'lazy' });
+  mediaUrl(item.path).then(u => { img.src = u; });
+  return img;
+}
+
+// Voice / audio recorder. Returns { start(), stop() -> Promise<File> }
+export async function createRecorder() {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error('Recording is not supported in this browser');
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const mime = ['audio/webm', 'audio/mp4', 'audio/ogg'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+  const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+  const chunks = [];
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  return {
+    start() { rec.start(); },
+    stop() {
+      return new Promise(res => {
+        rec.onstop = () => {
+          stream.getTracks().forEach(t => t.stop());
+          const type = (rec.mimeType || mime || 'audio/webm').split(';')[0];
+          res(new File([new Blob(chunks, { type })], 'voice.' + (EXT[type] || 'webm'), { type }));
+        };
+        rec.stop();
+      });
+    },
+    cancel() { try { rec.stop(); } catch {} stream.getTracks().forEach(t => t.stop()); },
+  };
+}
+
+// ---------- user picking (DMs, groups, sharing) ----------
+export async function searchUsers(q, limit = 20) {
+  q = q.trim().replace(/[%_,()]/g, '');
+  if (!q) return [];
+  const { data, error } = await sb.from('profiles').select('id,username,full_name,avatar_path')
+    .or(`username.ilike.%${q}%,full_name.ilike.%${q}%`).neq('id', state.me.id).limit(limit);
+  if (error) throw error;
+  return data;
+}
+export function userRow(u, right) {
+  return h('div', { class: 'user-row' }, avatar(u.avatar_path, 44),
+    h('div', { class: 'grow' }, h('div', { class: 'strong' }, u.username), h('div', { class: 'muted small' }, u.full_name || '')),
+    right || null);
+}

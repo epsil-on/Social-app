@@ -1,0 +1,601 @@
+-- Social app schema: profiles, follows, posts, reels, stories, notes, DMs,
+-- locked chats, ghost mode, notifications, period tracker, storage.
+-- Every table has Row Level Security; privileged logic lives in functions.
+
+create extension if not exists pgcrypto with schema extensions;
+
+-- =========================================================
+-- PROFILES
+-- =========================================================
+create table public.profiles (
+  id uuid primary key references auth.users on delete cascade,
+  username text unique not null check (username ~ '^[a-z0-9._]{3,30}$'),
+  full_name text not null default '' check (char_length(full_name) <= 60),
+  bio text not null default '' check (char_length(bio) <= 300),
+  avatar_path text,
+  is_private boolean not null default false,
+  ghost_mode boolean not null default false,
+  dm_font text not null default 'system' check (dm_font in ('system','serif','mono','rounded')),
+  dm_theme text not null default 'default' check (dm_theme in ('default','midnight','forest','sand','rose')),
+  notif_likes boolean not null default true,
+  notif_comments boolean not null default true,
+  notif_follows boolean not null default true,
+  notif_messages boolean not null default true,
+  created_at timestamptz not null default now()
+);
+alter table public.profiles enable row level security;
+create policy "profiles readable by signed-in users" on public.profiles
+  for select to authenticated using (true);
+create policy "users update own profile" on public.profiles
+  for update to authenticated using (id = auth.uid()) with check (id = auth.uid());
+
+-- Private per-user data (only the owner can read it)
+create table public.user_private (
+  user_id uuid primary key references auth.users on delete cascade,
+  lock_pin_hash text,
+  cycle_length int not null default 28 check (cycle_length between 20 and 45),
+  period_length int not null default 5 check (period_length between 1 and 10)
+);
+alter table public.user_private enable row level security;
+create policy "own private row read" on public.user_private
+  for select to authenticated using (user_id = auth.uid());
+create policy "own private row update" on public.user_private
+  for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+-- lock_pin_hash must never be readable or writable by clients, even the owner
+revoke all on public.user_private from authenticated, anon;
+grant select (user_id, cycle_length, period_length) on public.user_private to authenticated;
+grant update (cycle_length, period_length) on public.user_private to authenticated;
+
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, username, full_name)
+  values (new.id,
+          lower(coalesce(new.raw_user_meta_data->>'username', 'user' || substr(new.id::text,1,8))),
+          coalesce(new.raw_user_meta_data->>'full_name', ''));
+  insert into public.user_private (user_id) values (new.id);
+  return new;
+end $$;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+create or replace function public.username_available(p_username text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select lower(p_username) ~ '^[a-z0-9._]{3,30}$'
+     and not exists (select 1 from profiles where username = lower(p_username));
+$$;
+grant execute on function public.username_available(text) to anon, authenticated;
+
+-- =========================================================
+-- FOLLOWS (private accounts get requests)
+-- =========================================================
+create table public.follows (
+  follower_id uuid not null references public.profiles on delete cascade,
+  following_id uuid not null references public.profiles on delete cascade,
+  status text not null default 'accepted' check (status in ('accepted','pending')),
+  created_at timestamptz not null default now(),
+  primary key (follower_id, following_id),
+  check (follower_id <> following_id)
+);
+create index follows_following_idx on public.follows (following_id, status);
+alter table public.follows enable row level security;
+create policy "follows readable" on public.follows for select to authenticated using (true);
+create policy "follow as self" on public.follows for insert to authenticated
+  with check (follower_id = auth.uid());
+create policy "accept requests to me" on public.follows for update to authenticated
+  using (following_id = auth.uid()) with check (following_id = auth.uid() and status = 'accepted');
+create policy "unfollow or remove follower" on public.follows for delete to authenticated
+  using (follower_id = auth.uid() or following_id = auth.uid());
+
+create or replace function public.follows_set_status()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  new.status := case when (select is_private from profiles where id = new.following_id)
+                     then 'pending' else 'accepted' end;
+  new.created_at := now();
+  return new;
+end $$;
+create trigger follows_before_insert before insert on public.follows
+  for each row execute function public.follows_set_status();
+
+-- Switching to public auto-accepts pending requests
+create or replace function public.profiles_after_privacy_change()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if old.is_private and not new.is_private then
+    update follows set status = 'accepted' where following_id = new.id and status = 'pending';
+  end if;
+  return new;
+end $$;
+create trigger profiles_privacy_change after update of is_private on public.profiles
+  for each row execute function public.profiles_after_privacy_change();
+
+create or replace function public.can_view(p_author uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select p_author = auth.uid()
+      or not coalesce((select is_private from profiles where id = p_author), true)
+      or exists (select 1 from follows where follower_id = auth.uid()
+                 and following_id = p_author and status = 'accepted');
+$$;
+
+-- =========================================================
+-- POSTS / REELS, LIKES, COMMENTS
+-- =========================================================
+create table public.posts (
+  id uuid primary key default gen_random_uuid(),
+  author_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  kind text not null default 'post' check (kind in ('post','reel')),
+  caption text not null default '' check (char_length(caption) <= 2200),
+  media jsonb not null check (jsonb_typeof(media) = 'array' and jsonb_array_length(media) between 1 and 10),
+  created_at timestamptz not null default now()
+);
+create index posts_author_idx on public.posts (author_id, created_at desc);
+create index posts_created_idx on public.posts (created_at desc);
+alter table public.posts enable row level security;
+create policy "posts visible" on public.posts for select to authenticated using (public.can_view(author_id));
+create policy "post as self" on public.posts for insert to authenticated with check (author_id = auth.uid());
+create policy "edit own post" on public.posts for update to authenticated
+  using (author_id = auth.uid()) with check (author_id = auth.uid());
+create policy "delete own post" on public.posts for delete to authenticated using (author_id = auth.uid());
+
+create table public.likes (
+  post_id uuid not null references public.posts on delete cascade,
+  user_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (post_id, user_id)
+);
+alter table public.likes enable row level security;
+create policy "likes visible with post" on public.likes for select to authenticated
+  using (exists (select 1 from posts p where p.id = post_id));
+create policy "like as self" on public.likes for insert to authenticated
+  with check (user_id = auth.uid() and exists (select 1 from posts p where p.id = post_id));
+create policy "unlike own" on public.likes for delete to authenticated using (user_id = auth.uid());
+
+create table public.comments (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references public.posts on delete cascade,
+  author_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  body text not null check (char_length(body) between 1 and 1000),
+  created_at timestamptz not null default now()
+);
+create index comments_post_idx on public.comments (post_id, created_at);
+alter table public.comments enable row level security;
+create policy "comments visible with post" on public.comments for select to authenticated
+  using (exists (select 1 from posts p where p.id = post_id));
+create policy "comment as self" on public.comments for insert to authenticated
+  with check (author_id = auth.uid() and exists (select 1 from posts p where p.id = post_id));
+create policy "delete own comment or on own post" on public.comments for delete to authenticated
+  using (author_id = auth.uid() or exists (select 1 from posts p where p.id = post_id and p.author_id = auth.uid()));
+
+-- Feed / profile / reels / single-post query with counts
+create or replace function public.feed_posts(
+  p_scope text, p_before timestamptz default null, p_limit int default 12,
+  p_user uuid default null, p_post uuid default null)
+returns table(id uuid, author_id uuid, kind text, caption text, media jsonb, created_at timestamptz,
+              username text, full_name text, avatar_path text,
+              like_count int, comment_count int, liked boolean)
+language sql stable security invoker set search_path = public as $$
+  select p.id, p.author_id, p.kind, p.caption, p.media, p.created_at,
+         pr.username, pr.full_name, pr.avatar_path,
+         (select count(*)::int from likes l where l.post_id = p.id),
+         (select count(*)::int from comments c where c.post_id = p.id),
+         exists (select 1 from likes l where l.post_id = p.id and l.user_id = auth.uid())
+  from posts p join profiles pr on pr.id = p.author_id
+  where (p_before is null or p.created_at < p_before)
+    and case p_scope
+      when 'following' then p.author_id = auth.uid() or exists (
+             select 1 from follows f where f.follower_id = auth.uid()
+               and f.following_id = p.author_id and f.status = 'accepted')
+      when 'explore' then p.author_id <> auth.uid()
+      when 'reels'   then p.kind = 'reel'
+      when 'user'    then p.author_id = p_user
+      when 'user_reels' then p.author_id = p_user and p.kind = 'reel'
+      when 'single'  then p.id = p_post
+      else false end
+  order by p.created_at desc
+  limit least(greatest(p_limit, 1), 50);
+$$;
+
+create or replace function public.profile_stats(p_user uuid)
+returns table(posts int, followers int, following int, follows_me text, i_follow text)
+language sql stable security definer set search_path = public as $$
+  select (select count(*)::int from posts where author_id = p_user),
+         (select count(*)::int from follows where following_id = p_user and status = 'accepted'),
+         (select count(*)::int from follows where follower_id = p_user and status = 'accepted'),
+         (select status from follows where follower_id = p_user and following_id = auth.uid()),
+         (select status from follows where follower_id = auth.uid() and following_id = p_user);
+$$;
+
+-- =========================================================
+-- STORIES + VIEWS (ghost mode enforced on the server)
+-- =========================================================
+create table public.stories (
+  id uuid primary key default gen_random_uuid(),
+  author_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  media_path text not null,
+  media_type text not null check (media_type in ('image','video')),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null default now() + interval '24 hours'
+);
+create index stories_author_idx on public.stories (author_id, expires_at);
+alter table public.stories enable row level security;
+create policy "active stories visible" on public.stories for select to authenticated
+  using (public.can_view(author_id) and (expires_at > now() or author_id = auth.uid()));
+create policy "story as self" on public.stories for insert to authenticated with check (author_id = auth.uid());
+create policy "delete own story" on public.stories for delete to authenticated using (author_id = auth.uid());
+
+create table public.story_views (
+  story_id uuid not null references public.stories on delete cascade,
+  viewer_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  viewed_at timestamptz not null default now(),
+  primary key (story_id, viewer_id)
+);
+alter table public.story_views enable row level security;
+create policy "author sees viewers, viewer sees own" on public.story_views for select to authenticated
+  using (viewer_id = auth.uid() or exists (select 1 from stories s where s.id = story_id and s.author_id = auth.uid()));
+create policy "record view unless ghost" on public.story_views for insert to authenticated
+  with check (viewer_id = auth.uid()
+    and not coalesce((select ghost_mode from profiles where id = auth.uid()), false)
+    and exists (select 1 from stories s where s.id = story_id and s.author_id <> auth.uid()));
+
+create or replace function public.story_tray()
+returns table(author_id uuid, username text, avatar_path text, latest timestamptz, has_unseen boolean)
+language sql stable security invoker set search_path = public as $$
+  select s.author_id, pr.username, pr.avatar_path, max(s.created_at),
+         bool_or(not exists (select 1 from story_views v where v.story_id = s.id and v.viewer_id = auth.uid()))
+  from stories s join profiles pr on pr.id = s.author_id
+  where s.expires_at > now()
+    and (s.author_id = auth.uid() or exists (select 1 from follows f where f.follower_id = auth.uid()
+         and f.following_id = s.author_id and f.status = 'accepted'))
+  group by s.author_id, pr.username, pr.avatar_path
+  order by (s.author_id = auth.uid()) desc, 5 desc, 4 desc;
+$$;
+
+-- =========================================================
+-- NOTES (text + picture + audio/song, 24h, one active per user)
+-- =========================================================
+create table public.notes (
+  id uuid primary key default gen_random_uuid(),
+  author_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  body text not null default '' check (char_length(body) <= 60),
+  image_path text,
+  audio_path text,
+  audio_title text check (char_length(audio_title) <= 80),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null default now() + interval '24 hours',
+  check (body <> '' or image_path is not null or audio_path is not null)
+);
+alter table public.notes enable row level security;
+create policy "notes visible" on public.notes for select to authenticated
+  using (public.can_view(author_id) and expires_at > now());
+create policy "note as self" on public.notes for insert to authenticated with check (author_id = auth.uid());
+create policy "delete own note" on public.notes for delete to authenticated using (author_id = auth.uid());
+
+create or replace function public.notes_single_active()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  delete from notes where author_id = new.author_id;
+  return new;
+end $$;
+create trigger notes_before_insert before insert on public.notes
+  for each row execute function public.notes_single_active();
+
+-- =========================================================
+-- DIRECT MESSAGES: conversations, groups, requests, locked chats
+-- =========================================================
+create table public.conversations (
+  id uuid primary key default gen_random_uuid(),
+  is_group boolean not null default false,
+  title text check (char_length(title) <= 60),
+  created_by uuid references public.profiles on delete set null,
+  created_at timestamptz not null default now(),
+  last_message_at timestamptz
+);
+alter table public.conversations enable row level security;
+
+create table public.conversation_members (
+  conversation_id uuid not null references public.conversations on delete cascade,
+  user_id uuid not null references public.profiles on delete cascade,
+  status text not null default 'accepted' check (status in ('accepted','request')),
+  is_locked boolean not null default false,
+  seen_at timestamptz,
+  joined_at timestamptz not null default now(),
+  primary key (conversation_id, user_id)
+);
+create index conv_members_user_idx on public.conversation_members (user_id);
+alter table public.conversation_members enable row level security;
+
+-- Private read state (used for unread counts; never visible to others)
+create table public.conversation_reads (
+  conversation_id uuid not null references public.conversations on delete cascade,
+  user_id uuid not null references public.profiles on delete cascade,
+  last_read_at timestamptz not null default now(),
+  primary key (conversation_id, user_id)
+);
+alter table public.conversation_reads enable row level security;
+create policy "own reads" on public.conversation_reads for select to authenticated using (user_id = auth.uid());
+
+create table public.messages (
+  id uuid primary key default gen_random_uuid(),
+  conversation_id uuid not null references public.conversations on delete cascade,
+  sender_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  body text not null default '' check (char_length(body) <= 4000),
+  media_path text,
+  media_type text check (media_type in ('image','video','audio')),
+  shared_post_id uuid references public.posts on delete set null,
+  created_at timestamptz not null default now(),
+  check (body <> '' or media_path is not null or shared_post_id is not null)
+);
+create index messages_conv_idx on public.messages (conversation_id, created_at desc);
+alter table public.messages enable row level security;
+
+create or replace function public.is_member(p_conv uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from conversation_members where conversation_id = p_conv and user_id = auth.uid());
+$$;
+
+create policy "members see conversation" on public.conversations for select to authenticated using (public.is_member(id));
+create policy "members rename group" on public.conversations for update to authenticated
+  using (public.is_member(id) and is_group) with check (public.is_member(id) and is_group);
+create policy "members see members" on public.conversation_members for select to authenticated using (public.is_member(conversation_id));
+create policy "update own membership" on public.conversation_members for update to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid() and status = 'accepted');
+create policy "leave conversation" on public.conversation_members for delete to authenticated using (user_id = auth.uid());
+create policy "members read messages" on public.messages for select to authenticated using (public.is_member(conversation_id));
+create policy "members send messages" on public.messages for insert to authenticated
+  with check (sender_id = auth.uid() and public.is_member(conversation_id));
+create policy "delete own message" on public.messages for delete to authenticated using (sender_id = auth.uid());
+
+create or replace function public.messages_after_insert()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  update conversations set last_message_at = new.created_at where id = new.conversation_id;
+  insert into conversation_reads (conversation_id, user_id, last_read_at)
+  values (new.conversation_id, new.sender_id, new.created_at)
+  on conflict (conversation_id, user_id) do update set last_read_at = excluded.last_read_at;
+  return new;
+end $$;
+create trigger messages_after_insert after insert on public.messages
+  for each row execute function public.messages_after_insert();
+
+-- Start (or reuse) a 1:1 chat. Goes to the other person's Requests
+-- unless they follow you.
+create or replace function public.start_direct(p_other uuid)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare v_conv uuid; v_follows boolean;
+begin
+  if auth.uid() is null or p_other = auth.uid() then raise exception 'invalid recipient'; end if;
+  if not exists (select 1 from profiles where id = p_other) then raise exception 'user not found'; end if;
+  select c.id into v_conv from conversations c
+    join conversation_members a on a.conversation_id = c.id and a.user_id = auth.uid()
+    join conversation_members b on b.conversation_id = c.id and b.user_id = p_other
+   where not c.is_group limit 1;
+  if v_conv is not null then return v_conv; end if;
+  v_follows := exists (select 1 from follows where follower_id = p_other and following_id = auth.uid() and status = 'accepted');
+  insert into conversations (is_group, created_by) values (false, auth.uid()) returning id into v_conv;
+  insert into conversation_members (conversation_id, user_id, status) values
+    (v_conv, auth.uid(), 'accepted'),
+    (v_conv, p_other, case when v_follows then 'accepted' else 'request' end);
+  return v_conv;
+end $$;
+
+create or replace function public.create_group(p_title text, p_members uuid[])
+returns uuid language plpgsql security definer set search_path = public as $$
+declare v_conv uuid; m uuid;
+begin
+  if auth.uid() is null then raise exception 'not signed in'; end if;
+  if coalesce(array_length(p_members,1),0) < 2 then raise exception 'a group needs at least 2 other members'; end if;
+  insert into conversations (is_group, title, created_by)
+  values (true, nullif(trim(p_title),''), auth.uid()) returning id into v_conv;
+  insert into conversation_members (conversation_id, user_id, status) values (v_conv, auth.uid(), 'accepted');
+  foreach m in array p_members loop
+    if m <> auth.uid() and exists (select 1 from profiles where id = m) then
+      insert into conversation_members (conversation_id, user_id, status)
+      values (v_conv, m, case when exists (select 1 from follows where follower_id = m
+              and following_id = auth.uid() and status = 'accepted') then 'accepted' else 'request' end)
+      on conflict do nothing;
+    end if;
+  end loop;
+  return v_conv;
+end $$;
+
+create or replace function public.add_group_members(p_conv uuid, p_members uuid[])
+returns void language plpgsql security definer set search_path = public as $$
+declare m uuid;
+begin
+  if not exists (select 1 from conversations where id = p_conv and is_group) or not public.is_member(p_conv) then
+    raise exception 'not allowed';
+  end if;
+  foreach m in array p_members loop
+    if exists (select 1 from profiles where id = m) then
+      insert into conversation_members (conversation_id, user_id, status)
+      values (p_conv, m, case when exists (select 1 from follows where follower_id = m
+              and following_id = auth.uid() and status = 'accepted') then 'accepted' else 'request' end)
+      on conflict do nothing;
+    end if;
+  end loop;
+end $$;
+
+-- Mark read: private unread state always; public "Seen" only outside ghost mode
+create or replace function public.mark_read(p_conv uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_member(p_conv) then raise exception 'not a member'; end if;
+  insert into conversation_reads (conversation_id, user_id, last_read_at) values (p_conv, auth.uid(), now())
+  on conflict (conversation_id, user_id) do update set last_read_at = now();
+  if not coalesce((select ghost_mode from profiles where id = auth.uid()), false) then
+    update conversation_members set seen_at = now() where conversation_id = p_conv and user_id = auth.uid();
+  end if;
+end $$;
+
+create or replace function public.get_inbox()
+returns table(conversation_id uuid, is_group boolean, title text, my_status text, is_locked boolean,
+              last_message_at timestamptz, last_body text, last_media_type text, last_sender uuid,
+              unread_count int, peer_id uuid, peer_username text, peer_full_name text, peer_avatar text,
+              member_count int, member_names text)
+language sql stable security definer set search_path = public as $$
+  select c.id, c.is_group, c.title, m.status, m.is_locked, c.last_message_at,
+         lm.body, lm.media_type, lm.sender_id,
+         (select count(*)::int from messages x where x.conversation_id = c.id and x.sender_id <> auth.uid()
+            and x.created_at > coalesce(r.last_read_at, '-infinity'::timestamptz)),
+         peer.id, peer.username, peer.full_name, peer.avatar_path,
+         (select count(*)::int from conversation_members cm where cm.conversation_id = c.id),
+         (select string_agg(pp.username, ', ' order by pp.username) from conversation_members cm
+            join profiles pp on pp.id = cm.user_id where cm.conversation_id = c.id and cm.user_id <> auth.uid())
+  from conversation_members m
+  join conversations c on c.id = m.conversation_id
+  left join conversation_reads r on r.conversation_id = c.id and r.user_id = auth.uid()
+  left join lateral (select body, media_type, sender_id from messages
+                      where conversation_id = c.id order by created_at desc limit 1) lm on true
+  left join lateral (select pr.id, pr.username, pr.full_name, pr.avatar_path from conversation_members o
+                       join profiles pr on pr.id = o.user_id
+                      where o.conversation_id = c.id and o.user_id <> auth.uid() and not c.is_group limit 1) peer on true
+  where m.user_id = auth.uid()
+    and (c.is_group or c.last_message_at is not null)
+  order by coalesce(c.last_message_at, c.created_at) desc;
+$$;
+
+-- Locked chats PIN (bcrypt hash, never readable by clients)
+create or replace function public.has_lock_pin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select lock_pin_hash is not null from user_private where user_id = auth.uid();
+$$;
+create or replace function public.set_lock_pin(p_old text, p_new text)
+returns void language plpgsql security definer set search_path = public, extensions as $$
+declare v_hash text;
+begin
+  if p_new !~ '^[0-9]{4,8}$' then raise exception 'PIN must be 4 to 8 digits'; end if;
+  select lock_pin_hash into v_hash from user_private where user_id = auth.uid();
+  if v_hash is not null and (p_old is null or crypt(p_old, v_hash) <> v_hash) then
+    raise exception 'current PIN is incorrect';
+  end if;
+  update user_private set lock_pin_hash = crypt(p_new, gen_salt('bf')) where user_id = auth.uid();
+end $$;
+create or replace function public.verify_lock_pin(p_pin text)
+returns boolean language plpgsql stable security definer set search_path = public, extensions as $$
+declare v_hash text;
+begin
+  select lock_pin_hash into v_hash from user_private where user_id = auth.uid();
+  return v_hash is not null and crypt(p_pin, v_hash) = v_hash;
+end $$;
+
+-- =========================================================
+-- NOTIFICATIONS
+-- =========================================================
+create table public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles on delete cascade,
+  actor_id uuid not null references public.profiles on delete cascade,
+  type text not null check (type in ('like','comment','follow','follow_request','follow_accept')),
+  post_id uuid references public.posts on delete cascade,
+  body text,
+  is_read boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index notifications_user_idx on public.notifications (user_id, created_at desc);
+alter table public.notifications enable row level security;
+create policy "own notifications" on public.notifications for select to authenticated using (user_id = auth.uid());
+create policy "mark own read" on public.notifications for update to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy "delete own notifications" on public.notifications for delete to authenticated using (user_id = auth.uid());
+
+create or replace function public.notify_like() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_author uuid;
+begin
+  select author_id into v_author from posts where id = new.post_id;
+  if v_author <> new.user_id and (select notif_likes from profiles where id = v_author) then
+    insert into notifications (user_id, actor_id, type, post_id) values (v_author, new.user_id, 'like', new.post_id);
+  end if;
+  return new;
+end $$;
+create trigger likes_notify after insert on public.likes for each row execute function public.notify_like();
+
+create or replace function public.notify_comment() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_author uuid;
+begin
+  select author_id into v_author from posts where id = new.post_id;
+  if v_author <> new.author_id and (select notif_comments from profiles where id = v_author) then
+    insert into notifications (user_id, actor_id, type, post_id, body)
+    values (v_author, new.author_id, 'comment', new.post_id, left(new.body, 120));
+  end if;
+  return new;
+end $$;
+create trigger comments_notify after insert on public.comments for each row execute function public.notify_comment();
+
+create or replace function public.notify_follow() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    if new.status = 'pending' then
+      insert into notifications (user_id, actor_id, type) values (new.following_id, new.follower_id, 'follow_request');
+    elsif (select notif_follows from profiles where id = new.following_id) then
+      insert into notifications (user_id, actor_id, type) values (new.following_id, new.follower_id, 'follow');
+    end if;
+  elsif tg_op = 'UPDATE' and old.status = 'pending' and new.status = 'accepted' then
+    delete from notifications where user_id = new.following_id and actor_id = new.follower_id and type = 'follow_request';
+    if (select notif_follows from profiles where id = new.follower_id) then
+      insert into notifications (user_id, actor_id, type) values (new.follower_id, new.following_id, 'follow_accept');
+    end if;
+  end if;
+  return new;
+end $$;
+create trigger follows_notify after insert or update on public.follows for each row execute function public.notify_follow();
+
+create or replace function public.follows_cleanup() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from notifications where user_id = old.following_id and actor_id = old.follower_id and type = 'follow_request';
+  return old;
+end $$;
+create trigger follows_after_delete after delete on public.follows for each row execute function public.follows_cleanup();
+
+-- =========================================================
+-- PERIOD TRACKER (owner-only)
+-- =========================================================
+create table public.period_entries (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  start_date date not null,
+  end_date date,
+  flow text check (flow in ('light','medium','heavy')),
+  note text check (char_length(note) <= 300),
+  created_at timestamptz not null default now(),
+  check (end_date is null or end_date >= start_date)
+);
+create index period_user_idx on public.period_entries (user_id, start_date desc);
+alter table public.period_entries enable row level security;
+create policy "own period entries" on public.period_entries for all to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- =========================================================
+-- REALTIME
+-- =========================================================
+alter publication supabase_realtime add table public.messages;
+alter publication supabase_realtime add table public.conversation_members;
+alter publication supabase_realtime add table public.notifications;
+
+-- =========================================================
+-- STORAGE: private bucket, files under <user id>/..., signed URLs
+-- =========================================================
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('media', 'media', false, 52428800,
+        array['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/webm','video/quicktime',
+              'audio/mpeg','audio/mp4','audio/aac','audio/ogg','audio/webm','audio/wav','audio/x-m4a'])
+on conflict (id) do nothing;
+
+create policy "media read for signed-in users" on storage.objects for select to authenticated
+  using (bucket_id = 'media');
+create policy "media upload to own folder" on storage.objects for insert to authenticated
+  with check (bucket_id = 'media' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "media delete own" on storage.objects for delete to authenticated
+  using (bucket_id = 'media' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- Lock down function execution to signed-in users
+revoke execute on function public.feed_posts, public.profile_stats, public.story_tray, public.start_direct,
+  public.create_group, public.add_group_members, public.mark_read, public.get_inbox, public.has_lock_pin,
+  public.set_lock_pin, public.verify_lock_pin, public.can_view, public.is_member from anon, public;
+grant execute on function public.feed_posts, public.profile_stats, public.story_tray, public.start_direct,
+  public.create_group, public.add_group_members, public.mark_read, public.get_inbox, public.has_lock_pin,
+  public.set_lock_pin, public.verify_lock_pin, public.can_view, public.is_member to authenticated;

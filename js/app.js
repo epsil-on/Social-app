@@ -1,0 +1,236 @@
+// App shell: auth, routing, navigation, badges, realtime alerts.
+import { sb, state, h, icon, go, toast, fail, modal, busy, debounce, longPress, avatar, APP_NAME } from './core.js';
+import { viewFeed, viewPost, viewReels, viewCreate } from './feed.js';
+import { viewInbox, viewChat, unlockLocked } from './dm.js';
+import { viewProfile, viewEdit, viewSearch, viewNotifications, viewSettings, viewPeriod } from './profile.js';
+
+const appEl = document.getElementById('app');
+let cleanups = [];
+let globalChannel = null;
+let renderToken = 0;
+
+// ---------- auth screen ----------
+function authScreen(mode = 'signin') {
+  document.body.className = 'auth-mode';
+  const email = h('input', { class: 'input', type: 'email', placeholder: 'Email', autocomplete: 'email', required: true });
+  const pass = h('input', { class: 'input', type: 'password', placeholder: 'Password', autocomplete: mode === 'signin' ? 'current-password' : 'new-password', required: true, minlength: mode === 'signup' ? 8 : undefined });
+  const fullName = h('input', { class: 'input', placeholder: 'Full name', maxlength: 60, autocomplete: 'name' });
+  const username = h('input', { class: 'input', placeholder: 'Username', maxlength: 30, autocapitalize: 'off', autocomplete: 'username', required: true });
+  const hint = h('span', { class: 'small muted' });
+  const btn = h('button', { class: 'btn primary block', type: 'submit' }, mode === 'signin' ? 'Log in' : 'Sign up');
+  username.oninput = debounce(async () => {
+    const v = username.value.trim().toLowerCase();
+    if (!v) return hint.textContent = '';
+    const { data } = await sb.rpc('username_available', { p_username: v });
+    hint.textContent = data ? 'Available' : 'Not available. Use 3-30 characters: a-z, 0-9, dot, underscore.';
+    hint.className = 'small ' + (data ? 'ok-text' : 'danger-text');
+  }, 350);
+  const form = h('form', { class: 'col gap' },
+    mode === 'signup' ? [fullName, username, hint] : null, email, pass, btn);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    busy(btn, true);
+    try {
+      if (mode === 'signin') {
+        const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pass.value });
+        if (error) throw error;
+      } else {
+        const u = username.value.trim().toLowerCase();
+        const { data: ok } = await sb.rpc('username_available', { p_username: u });
+        if (!ok) throw new Error('That username is not available');
+        if (pass.value.length < 8) throw new Error('Password must be at least 8 characters');
+        const { data, error } = await sb.auth.signUp({ email: email.value.trim(), password: pass.value,
+          options: { data: { username: u, full_name: fullName.value.trim() }, emailRedirectTo: location.origin + location.pathname } });
+        if (error) throw error;
+        if (!data.session) {
+          appEl.replaceChildren(h('div', { class: 'auth' }, h('h1', { class: 'brand' }, APP_NAME),
+            h('div', { class: 'card col gap' }, h('strong', {}, 'Check your email'),
+              h('p', { class: 'muted' }, `We sent a confirmation link to ${email.value.trim()}. Open it to activate your account, then log in.`),
+              h('button', { class: 'btn ghost block', onclick: () => authScreen('signin') }, 'Back to log in'))));
+          return;
+        }
+      }
+    } catch (err) { fail(err); }
+    busy(btn, false);
+  };
+  const forgot = h('button', { class: 'link-btn small', type: 'button', onclick: async () => {
+    if (!email.value.trim()) return toast('Enter your email first', 'error');
+    const { error } = await sb.auth.resetPasswordForEmail(email.value.trim(), { redirectTo: location.origin + location.pathname });
+    if (error) return fail(error);
+    toast('Password reset link sent');
+  } }, 'Forgot password?');
+  appEl.replaceChildren(h('div', { class: 'auth' },
+    h('h1', { class: 'brand' }, APP_NAME),
+    h('p', { class: 'muted center' }, mode === 'signin' ? 'Log in to see posts, reels and messages from your friends.' : 'Create an account to share with your friends.'),
+    h('div', { class: 'card' }, form, mode === 'signin' ? h('div', { class: 'center pad-top' }, forgot) : null),
+    h('div', { class: 'card center' }, mode === 'signin' ? 'New here? ' : 'Have an account? ',
+      h('button', { class: 'link-btn strong', onclick: () => authScreen(mode === 'signin' ? 'signup' : 'signin') }, mode === 'signin' ? 'Sign up' : 'Log in'))));
+}
+
+// ---------- shell ----------
+let shell = null;
+function buildShell() {
+  const brand = h('div', { class: 'brand-small', title: APP_NAME }, APP_NAME);
+  longPress(brand, unlockLocked);
+  const notifBadge = h('span', { class: 'dot-badge', hidden: true });
+  const dmBadge = h('span', { class: 'dot-badge count', hidden: true });
+  const navAv = h('span', { class: 'nav-av' });
+  const top = h('header', { class: 'topbar' }, brand, h('span', { class: 'grow' }),
+    h('a', { href: '#/search', class: 'icon-btn', 'aria-label': 'Search' }, icon('search', 24)),
+    h('a', { href: '#/notifications', class: 'icon-btn rel', 'aria-label': 'Notifications' }, icon('bell', 24), notifBadge));
+  const nav = h('nav', { class: 'bottom-nav' },
+    h('a', { href: '#/', 'data-r': 'home', 'aria-label': 'Home' }, icon('home', 26)),
+    h('a', { href: '#/reels', 'data-r': 'reels', 'aria-label': 'Reels' }, icon('reels', 26)),
+    h('a', { href: '#/create', 'data-r': 'create', 'aria-label': 'Create' }, icon('plus', 26)),
+    h('a', { href: '#/inbox', 'data-r': 'inbox', class: 'rel', 'aria-label': 'Messages' }, icon('send', 25), dmBadge),
+    h('a', { href: '#/u/' + state.me.username, 'data-r': 'me', 'aria-label': 'Profile' }, navAv));
+  const main = h('main', { class: 'main' });
+  appEl.replaceChildren(top, main, nav);
+  shell = { main, nav, notifBadge, dmBadge, navAv };
+  drawNavAvatar();
+}
+function drawNavAvatar() { if (shell) { shell.navAv.replaceChildren(avatar(state.me.avatar_path, 27)); shell.nav.lastChild.href = '#/u/' + state.me.username; } }
+
+export function applyMe(row) { state.me = row; drawNavAvatar(); }
+
+export const refreshBadges = debounce(async () => {
+  if (!shell || !state.me) return;
+  const [{ data: inbox }, { count }] = await Promise.all([
+    sb.rpc('get_inbox'),
+    sb.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', state.me.id).eq('is_read', false),
+  ]);
+  const dm = (inbox || []).filter(c => c.my_status === 'accepted' && !c.is_locked && c.unread_count > 0).length;
+  const req = (inbox || []).some(c => c.my_status === 'request' && !c.is_locked);
+  shell.dmBadge.hidden = !dm && !req;
+  shell.dmBadge.textContent = dm ? String(dm) : '';
+  shell.dmBadge.classList.toggle('count', !!dm);
+  shell.notifBadge.hidden = !count;
+  document.title = (dm ? `(${dm}) ` : '') + APP_NAME;
+}, 300);
+
+function startGlobalRealtime() {
+  if (globalChannel) sb.removeChannel(globalChannel);
+  globalChannel = sb.channel('global-' + state.me.id)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, async ({ new: m }) => {
+      refreshBadges();
+      if (m.sender_id === state.me.id || location.hash === '#/c/' + m.conversation_id && !document.hidden) return;
+      if (!state.me.notif_messages || !('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
+      const { data: mem } = await sb.from('conversation_members').select('is_locked,status').eq('conversation_id', m.conversation_id).eq('user_id', state.me.id).maybeSingle();
+      if (!mem || mem.is_locked || mem.status !== 'accepted') return;
+      const { data: s } = await sb.from('profiles').select('username').eq('id', m.sender_id).maybeSingle();
+      const n = new Notification(s?.username || APP_NAME, { body: m.body || 'Sent an attachment', tag: m.conversation_id });
+      n.onclick = () => { window.focus(); go('#/c/' + m.conversation_id); n.close(); };
+    })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: 'user_id=eq.' + state.me.id }, () => refreshBadges())
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'conversation_members', filter: 'user_id=eq.' + state.me.id }, () => refreshBadges())
+    .subscribe();
+}
+
+// ---------- router ----------
+const routes = [
+  [/^#?\/?$/, viewFeed, 'home'],
+  [/^#\/reels$/, viewReels, 'reels'],
+  [/^#\/create(?:\/(post|story|reel|note))?$/, viewCreate, 'create'],
+  [/^#\/inbox$/, (r, c) => viewInbox(r, c, false), 'inbox'],
+  [/^#\/locked$/, (r, c) => viewInbox(r, c, true), 'inbox'],
+  [/^#\/c\/([0-9a-f-]{36})$/, viewChat, 'inbox'],
+  [/^#\/u\/([a-z0-9._]{1,30})$/i, viewProfile, 'profile'],
+  [/^#\/p\/([0-9a-f-]{36})$/, viewPost, 'home'],
+  [/^#\/search$/, viewSearch, 'search'],
+  [/^#\/notifications$/, viewNotifications, 'notif'],
+  [/^#\/settings$/, viewSettings, 'me'],
+  [/^#\/edit$/, viewEdit, 'me'],
+  [/^#\/period$/, viewPeriod, 'me'],
+];
+
+async function render() {
+  if (!state.me) return;
+  const token = ++renderToken;
+  cleanups.forEach(fn => { try { fn(); } catch {} });
+  cleanups = [];
+  document.querySelectorAll('.modal-wrap, .story-overlay').forEach(el => el.remove());
+  const hash = location.hash || '#/';
+  let match = null, view = null, key = '';
+  for (const [re, fn, k] of routes) { match = hash.match(re); if (match) { view = fn; key = k; break; } }
+  if (!view) { go('#/'); return; }
+  if (hash.startsWith('#/u/') && match[1].toLowerCase() === state.me.username) key = 'me';
+  shell.nav.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.r === key));
+  const main = h('div', { class: 'view' });
+  shell.main.replaceChildren(main);
+  shell.main.scrollTop = 0;
+  try {
+    const local = [];
+    await view(main, local, ...match.slice(1).filter(Boolean));
+    if (token !== renderToken) { local.forEach(fn => { try { fn(); } catch {} }); return; }
+    cleanups.push(...local);
+  } catch (e) { fail(e); }
+}
+window.addEventListener('hashchange', render);
+
+// ---------- boot ----------
+async function loadMe(user) {
+  const { data, error } = await sb.from('profiles').select('*').eq('id', user.id).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error('Your profile could not be found. Try signing up again.');
+  return data;
+}
+
+let booted = null;
+async function onSession(session) {
+  if (!session) {
+    booted = null; state.me = null; state.lockUnlocked = false; shell = null;
+    cleanups.forEach(fn => { try { fn(); } catch {} }); cleanups = [];
+    if (globalChannel) { sb.removeChannel(globalChannel); globalChannel = null; }
+    authScreen();
+    return;
+  }
+  if (booted === session.user.id) return;
+  booted = session.user.id;
+  try {
+    state.me = await loadMe(session.user);
+    document.body.className = '';
+    buildShell();
+    startGlobalRealtime();
+    refreshBadges();
+    render();
+  } catch (e) { booted = null; fail(e); await sb.auth.signOut(); }
+}
+
+sb.auth.onAuthStateChange((event, session) => {
+  if (event === 'PASSWORD_RECOVERY') {
+    setTimeout(() => {
+      const p = h('input', { class: 'input', type: 'password', minlength: 8, placeholder: 'New password (min 8 characters)' });
+      const btn = h('button', { class: 'btn primary block', type: 'submit' }, 'Save new password');
+      const form = h('form', { class: 'col gap' }, p, btn);
+      const m = modal('Reset your password', form);
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        if (p.value.length < 8) return toast('At least 8 characters', 'error');
+        busy(btn, true);
+        const { error } = await sb.auth.updateUser({ password: p.value });
+        busy(btn, false);
+        if (error) return fail(error);
+        m.close(); toast('Password updated');
+      };
+    }, 300);
+  }
+  setTimeout(() => onSession(session), 0);
+});
+
+// Hide locked chats again when the app goes to the background
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && state.lockUnlocked) {
+    state.lockUnlocked = false;
+    state.relockPending = true;
+  }
+  if (!document.hidden) {
+    // Re-render a locked view so it asks for the PIN again
+    if (state.relockPending && (location.hash === '#/locked' || location.hash.startsWith('#/c/'))) render();
+    state.relockPending = false;
+    refreshBadges();
+  }
+});
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
