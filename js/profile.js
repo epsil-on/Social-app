@@ -168,8 +168,6 @@ export async function viewProfile(root, cleanups, username) {
       { label: 'Post', run: () => go('#/create/post') },
       { label: 'Reel', run: () => go('#/create/reel') },
       { label: 'Story', run: () => go('#/create/story') },
-      { label: 'Highlight', run: () => highlightEditor(null) },
-      { label: 'Note', run: () => go('#/create/note') },
     ]);
   }
 
