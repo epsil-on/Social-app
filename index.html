@@ -428,6 +428,14 @@ body.create-mode{background:#0b0b0c}
 
 
 /* notes v2 */
+.np{display:flex;align-items:center;gap:10px;width:240px;max-width:100%;padding:6px 12px 6px 6px;border-radius:22px;background:var(--bg);border:1px solid var(--line);user-select:none;-webkit-user-select:none}
+.np.compact{width:170px;padding:3px 10px 3px 3px;background:var(--bg)}
+.np-btn{flex:none;width:32px;height:32px;border-radius:50%;background:var(--fg);color:var(--bg);display:flex;align-items:center;justify-content:center}
+.np.compact .np-btn{width:26px;height:26px}
+.np-btn svg{fill:currentColor}
+.np-bar{flex:1;height:6px;border-radius:3px;background:var(--line);position:relative;cursor:pointer;touch-action:none}
+.np-fill{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:var(--fg);width:0}
+.np-time{flex:none;font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted);min-width:32px;text-align:right}
 .notes-row{padding-top:54px}
 .thought{position:absolute;top:-50px;left:50%;transform:translateX(-50%);width:104px;height:56px;background:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20200%20120%22%20preserveAspectRatio%3D%22none%22%3E%3Cpath%20d%3D%22M40%2095a22%2022%200%200%201-8-42a28%2028%200%200%201%2040-28a32%2032%200%200%201%2055-5a28%2028%200%200%201%2045%2020a22%2022%200%200%201-2%2045a20%2020%200%200%201-30%2012a26%2026%200%200%201-45%202a28%2028%200%200%201-55-4z%22%20fill%3D%22%23fff%22%20stroke%3D%22%23111%22%20stroke-width%3D%224%22%20stroke-linejoin%3D%22round%22%20vector-effect%3D%22non-scaling-stroke%22%2F%3E%3C%2Fsvg%3E") center/100% 100% no-repeat;display:flex;align-items:center;justify-content:center;padding:10px 16px 12px;z-index:1;color:#111}
 .thought.cf{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20200%20120%22%20preserveAspectRatio%3D%22none%22%3E%3Cpath%20d%3D%22M40%2095a22%2022%200%200%201-8-42a28%2028%200%200%201%2040-28a32%2032%200%200%201%2055-5a28%2028%200%200%201%2045%2020a22%2022%200%200%201-2%2045a20%2020%200%200%201-30%2012a26%2026%200%200%201-45%202a28%2028%200%200%201-55-4z%22%20fill%3D%22%23fff%22%20stroke%3D%22%231f9d55%22%20stroke-width%3D%224%22%20stroke-linejoin%3D%22round%22%20vector-effect%3D%22non-scaling-stroke%22%2F%3E%3C%2Fsvg%3E")}

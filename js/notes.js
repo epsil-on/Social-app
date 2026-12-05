@@ -1,9 +1,56 @@
 // Notes: composer, inbox row, viewers, emoji reactions, replies.
-import { sb, state, h, icon, go, toast, fail, modal, confirmDialog, busy, timeAgo, avatar, mediaEl,
+import { sb, state, h, icon, go, toast, fail, modal, confirmDialog, busy, timeAgo, avatar, mediaEl, mediaUrl,
   signUrls, uploadFile, createRecorder, userRow } from './core.js';
 import { openCamera, filteredPhoto, manageCloseFriends } from './create.js';
 
 export const REACTIONS = ['❤️', '😂', '😮', '😢', '😍', '🔥', '👏', '😡'];
+
+// ---------- simple audio player (no download / speed menu) ----------
+const fmt = (t) => !isFinite(t) ? '0:00' : `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+let playing = null; // only one note audio plays at a time
+export function notePlayer(srcOrPath, { isPath = false, compact = false } = {}) {
+  const audio = new Audio();
+  audio.preload = 'metadata';
+  const btn = h('button', { type: 'button', class: 'np-btn', 'aria-label': 'Play' }, icon('play', 16));
+  const fill = h('i', { class: 'np-fill' });
+  const bar = h('div', { class: 'np-bar', role: 'slider', 'aria-label': 'Position', tabindex: '0' }, fill);
+  const time = h('span', { class: 'np-time' }, '0:00');
+  const el = h('div', { class: 'np' + (compact ? ' compact' : '') }, btn, bar, time);
+  el.addEventListener('contextmenu', e => e.preventDefault());
+  let ready = !isPath;
+  if (!isPath) audio.src = srcOrPath;
+  const draw = () => {
+    btn.replaceChildren(icon(audio.paused ? 'play' : 'pause', 16));
+    btn.setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
+    fill.style.width = (audio.duration ? (audio.currentTime / audio.duration) * 100 : 0) + '%';
+    time.textContent = audio.currentTime > 0 ? fmt(audio.currentTime) : fmt(audio.duration);
+  };
+  ['play', 'pause', 'timeupdate', 'loadedmetadata', 'ended'].forEach(ev => audio.addEventListener(ev, draw));
+  audio.addEventListener('ended', () => { audio.currentTime = 0; draw(); });
+  btn.onclick = async () => {
+    try {
+      if (!ready) { audio.src = await mediaUrl(srcOrPath); ready = true; }
+      if (audio.paused) { if (playing && playing !== audio) playing.pause(); playing = audio; await audio.play(); }
+      else audio.pause();
+    } catch (e) { fail(e); }
+  };
+  const seek = (clientX) => {
+    if (!audio.duration) return;
+    const r = bar.getBoundingClientRect();
+    audio.currentTime = Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * audio.duration;
+  };
+  bar.addEventListener('pointerdown', (e) => { seek(e.clientX); bar.setPointerCapture(e.pointerId); });
+  bar.addEventListener('pointermove', (e) => { if (bar.hasPointerCapture(e.pointerId)) seek(e.clientX); });
+  bar.addEventListener('keydown', (e) => {
+    if (!audio.duration) return;
+    if (e.key === 'ArrowRight') audio.currentTime = Math.min(audio.duration, audio.currentTime + 2);
+    if (e.key === 'ArrowLeft') audio.currentTime = Math.max(0, audio.currentTime - 2);
+  });
+  if (isPath) mediaUrl(srcOrPath).then(u => { if (!ready) { audio.src = u; ready = true; } });
+  window.addEventListener('hashchange', () => audio.pause(), { once: true });
+  draw();
+  return el;
+}
 
 // ---------- content ----------
 export function noteContent(n, { big = true } = {}) {
@@ -11,7 +58,7 @@ export function noteContent(n, { big = true } = {}) {
     n.body ? h('p', { class: 'note-text' }, n.body) : null,
     n.image_path ? mediaEl({ path: n.image_path, type: 'image' }, { cls: 'note-img' }) : null,
     n.audio_path ? h('div', { class: 'note-audio' }, h('span', { class: 'row gap-s small strong' }, icon(n.audio_title === 'Voice note' ? 'mic' : 'music', 16), n.audio_title || 'Audio'),
-      mediaEl({ path: n.audio_path, type: 'audio' })) : null,
+      notePlayer(n.audio_path, { isPath: true })) : null,
     n.location_name ? h('span', { class: 'note-loc' }, icon('pin', 14), n.location_name) : null);
 }
 function bubbleLabel(n) {
@@ -184,7 +231,7 @@ export async function viewNoteComposer(root, cleanups) {
       photo ? h('div', { class: 'note-photo' }, h('img', { src: photo.url, alt: '' }),
         h('button', { class: 'icon-btn light remove', 'aria-label': 'Remove photo', onclick: () => { photo = null; drawAttach(); } }, icon('x', 14))) : null,
       audio ? chip(audio.voice ? 'mic' : 'music', audio.title, () => { audio = null; drawAttach(); },
-        h('audio', { src: audio.url, controls: true, class: 'note-chip-audio' })) : null,
+        notePlayer(audio.url, { compact: true })) : null,
       location ? chip('pin', location, () => { location = null; drawAttach(); }) : null,
     ].filter(Boolean));
     camBtn.classList.toggle('on', !!photo); musicBtn.classList.toggle('on', !!audio && !audio.voice);
