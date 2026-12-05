@@ -774,5 +774,52 @@ create policy "active stories visible" on public.stories for select to authentic
   using (author_id = auth.uid()
      or (expires_at > now() and public.can_view(author_id)
          and (audience = 'all' or public.is_close_friend(author_id))));
--- story_tray now also returns has_close; highlight_stories / profile_highlights respect audience
--- (see migration close_friends_and_story_layers for the full function bodies)
+drop function public.story_tray();
+create function public.story_tray()
+returns table(author_id uuid, username text, avatar_path text, latest timestamptz, has_unseen boolean, has_close boolean)
+language sql stable security invoker set search_path = public as $$
+  select s.author_id, pr.username, pr.avatar_path, max(s.created_at),
+         bool_or(not exists (select 1 from story_views v where v.story_id = s.id and v.viewer_id = auth.uid())),
+         bool_or(s.audience = 'close_friends')
+  from stories s join profiles pr on pr.id = s.author_id
+  where s.expires_at > now()
+    and (s.author_id = auth.uid() or exists (select 1 from follows f where f.follower_id = auth.uid()
+         and f.following_id = s.author_id and f.status = 'accepted'))
+  group by s.author_id, pr.username, pr.avatar_path
+  order by (s.author_id = auth.uid()) desc, 5 desc, 4 desc;
+$$;
+revoke execute on function public.story_tray() from public, anon;
+grant execute on function public.story_tray() to authenticated;
+
+drop function public.highlight_stories(uuid);
+create function public.highlight_stories(p_highlight uuid)
+returns table(id uuid, author_id uuid, media_path text, media_type text, created_at timestamptz,
+              overlay_path text, filter text, music_path text, music_title text, audience text)
+language sql stable security definer set search_path = public as $$
+  select s.id, s.author_id, s.media_path, s.media_type, s.created_at, s.overlay_path, s.filter, s.music_path, s.music_title, s.audience
+  from highlights h join highlight_items i on i.highlight_id = h.id join stories s on s.id = i.story_id
+  where h.id = p_highlight and public.can_view(h.owner_id)
+    and (s.audience = 'all' or h.owner_id = auth.uid() or public.is_close_friend(h.owner_id))
+  order by i.position, s.created_at;
+$$;
+revoke execute on function public.highlight_stories(uuid) from public, anon;
+grant execute on function public.highlight_stories(uuid) to authenticated;
+
+create or replace function public.profile_highlights(p_user uuid)
+returns table(id uuid, title text, cover_path text, cover_type text, item_count int)
+language sql stable security definer set search_path = public as $$
+  with vis as (
+    select i.highlight_id, i.story_id, i.position, s.media_path, s.media_type
+    from highlight_items i join stories s on s.id = i.story_id
+    where s.audience = 'all' or p_user = auth.uid() or public.is_close_friend(p_user)
+  )
+  select h.id, h.title,
+         coalesce(c.media_path, f.media_path), coalesce(c.media_type, f.media_type),
+         (select count(*)::int from vis where vis.highlight_id = h.id)
+  from highlights h
+  left join vis c on c.highlight_id = h.id and c.story_id = h.cover_story_id
+  left join lateral (select media_path, media_type from vis where vis.highlight_id = h.id order by position limit 1) f on true
+  where h.owner_id = p_user and public.can_view(p_user)
+    and exists (select 1 from vis where vis.highlight_id = h.id)
+  order by h.created_at;
+$$;
