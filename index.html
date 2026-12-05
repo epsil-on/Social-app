@@ -8,6 +8,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>Lumen</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@700&display=swap">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -250,17 +253,40 @@ audio.msg-media{max-width:240px;height:40px}
 .preview-chat{border-radius:12px;border:1px solid var(--line);margin:4px 16px 12px;flex:none}
 
 /* profile */
-.profile{padding:12px 16px;display:flex;flex-direction:column;gap:10px}
-.profile-top h2{display:flex;align-items:center;gap:6px}
-.profile-head{display:flex;align-items:center;gap:20px}
-.stats{display:flex;flex:1;justify-content:space-around}
-.stat{display:flex;flex-direction:column;align-items:center}
-.stat strong{font-size:17px}
-.bio{white-space:pre-wrap}
-.private-gate{display:flex;flex-direction:column;align-items:center;gap:8px;padding:40px 24px;text-align:center;border-top:1px solid var(--line);margin-top:12px}
+body.profile-mode .topbar{display:none}
+.profile-bar{position:sticky;top:0;z-index:20;display:flex;align-items:center;height:var(--top-h);padding:0 8px;padding-top:env(safe-area-inset-top);background:var(--bg)}
+.profile{padding:4px 20px 14px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px}
+.profile>.av{margin-bottom:8px;box-shadow:0 0 0 1px var(--line)}
+.display-name{font-family:"Dancing Script","Brush Script MT",cursive;font-weight:700;font-size:34px;line-height:1.1;letter-spacing:.2px;max-width:100%;overflow-wrap:anywhere}
+.handle{font-size:14px;display:inline-flex;align-items:center;gap:4px}
+.stats{display:flex;justify-content:center;gap:clamp(20px,9vw,48px);margin:14px 0 6px}
+.stat{display:flex;flex-direction:column;align-items:center;gap:1px;min-width:56px}
+.stat:disabled{opacity:1;cursor:default}
+.stat strong{font-size:18px}
+.bio{white-space:pre-wrap;max-width:380px;margin-top:4px}
+.profile-actions{display:flex;gap:8px;width:100%;margin-top:12px}
+.profile-actions .btn{padding:9px 12px}
+.btn.square{flex:none;width:48px;padding:0}
+.private-gate{display:flex;flex-direction:column;align-items:center;gap:8px;padding:40px 24px;text-align:center;border-top:1px solid var(--line)}
+.highlights{display:flex;gap:14px;overflow-x:auto;padding:4px 16px 14px;scrollbar-width:none}
+.highlights::-webkit-scrollbar{display:none}
+.hl-item{display:flex;flex-direction:column;align-items:center;gap:5px;width:68px;flex:none}
+.hl-item .small{max-width:68px}
+.hl-cover{width:64px;height:64px;border-radius:50%;overflow:hidden;border:1px solid var(--line);padding:3px;background:var(--bg)}
+.hl-cover img,.hl-cover video{width:100%;height:100%;object-fit:cover;border-radius:50%}
+.hl-cover.add{display:flex;align-items:center;justify-content:center;color:var(--muted);border-style:dashed}
+.hl-pick{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;max-height:50vh;overflow:auto}
+.hl-pick-item{position:relative;aspect-ratio:9/16;background:#000;border-radius:6px;overflow:hidden}
+.hl-pick-item img,.hl-pick-item video{width:100%;height:100%;object-fit:cover;opacity:.85}
+.hl-check{position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;border:2px solid #fff;display:flex;align-items:center;justify-content:center;color:transparent}
+.hl-pick-item.on .hl-check{background:var(--accent);border-color:var(--accent);color:#fff}
+.hl-pick-item.on img,.hl-pick-item.on video{opacity:1}
+.hl-date{position:absolute;left:6px;bottom:5px;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.7)}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px}
 .grid .span-all{grid-column:1/-1}
 .tile{position:relative;aspect-ratio:1;background:var(--bg2);overflow:hidden}
+.grid.rect{border-top:1px solid var(--line);padding-top:2px}
+.grid.rect .tile{aspect-ratio:3/4}
 .tile img,.tile video{width:100%;height:100%;object-fit:cover}
 .tile-ic{position:absolute;top:6px;right:6px;color:#fff;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
 

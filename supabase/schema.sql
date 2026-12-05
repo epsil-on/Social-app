@@ -658,3 +658,65 @@ begin
     update conversation_members set seen_at = v_ts where conversation_id = p_conv and user_id = auth.uid();
   end if;
 end $$;
+
+-- =========================================================
+-- HIGHLIGHTS (saved stories on the profile, kept after the 24h expiry)
+-- =========================================================
+create table public.highlights (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  title text not null check (char_length(trim(title)) between 1 and 30),
+  cover_story_id uuid references public.stories on delete set null,
+  created_at timestamptz not null default now()
+);
+create index highlights_owner_idx on public.highlights (owner_id, created_at);
+alter table public.highlights enable row level security;
+create policy "highlights visible" on public.highlights for select to authenticated using (public.can_view(owner_id));
+create policy "create own highlight" on public.highlights for insert to authenticated with check (owner_id = auth.uid());
+create policy "edit own highlight" on public.highlights for update to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+create policy "delete own highlight" on public.highlights for delete to authenticated using (owner_id = auth.uid());
+revoke update on public.highlights from authenticated, anon;
+grant update (title, cover_story_id) on public.highlights to authenticated;
+create trigger highlights_server_time before insert on public.highlights for each row execute function public.force_server_times();
+
+create table public.highlight_items (
+  highlight_id uuid not null references public.highlights on delete cascade,
+  story_id uuid not null references public.stories on delete cascade,
+  position int not null default 0,
+  primary key (highlight_id, story_id)
+);
+alter table public.highlight_items enable row level security;
+create policy "items visible with highlight" on public.highlight_items for select to authenticated
+  using (exists (select 1 from highlights h where h.id = highlight_id));
+create policy "add own stories to own highlight" on public.highlight_items for insert to authenticated
+  with check (exists (select 1 from highlights h where h.id = highlight_id and h.owner_id = auth.uid())
+          and exists (select 1 from stories s where s.id = story_id and s.author_id = auth.uid()));
+create policy "remove from own highlight" on public.highlight_items for delete to authenticated
+  using (exists (select 1 from highlights h where h.id = highlight_id and h.owner_id = auth.uid()));
+
+create or replace function public.profile_highlights(p_user uuid)
+returns table(id uuid, title text, cover_path text, cover_type text, item_count int)
+language sql stable security definer set search_path = public as $$
+  select h.id, h.title, cov.media_path, cov.media_type,
+         (select count(*)::int from highlight_items i where i.highlight_id = h.id)
+  from highlights h
+  left join lateral (
+    select s.media_path, s.media_type from stories s
+    where s.id = coalesce(h.cover_story_id,
+      (select i.story_id from highlight_items i where i.highlight_id = h.id order by i.position limit 1))
+  ) cov on true
+  where h.owner_id = p_user and public.can_view(p_user)
+    and exists (select 1 from highlight_items i where i.highlight_id = h.id)
+  order by h.created_at;
+$$;
+
+create or replace function public.highlight_stories(p_highlight uuid)
+returns table(id uuid, author_id uuid, media_path text, media_type text, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select s.id, s.author_id, s.media_path, s.media_type, s.created_at
+  from highlights h join highlight_items i on i.highlight_id = h.id join stories s on s.id = i.story_id
+  where h.id = p_highlight and public.can_view(h.owner_id)
+  order by i.position, s.created_at;
+$$;
+revoke execute on function public.profile_highlights(uuid), public.highlight_stories(uuid) from public, anon;
+grant execute on function public.profile_highlights(uuid), public.highlight_stories(uuid) to authenticated;

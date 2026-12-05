@@ -2,6 +2,7 @@
 import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy, timeAgo, debounce,
   avatar, signUrls, uploadFile, searchUsers, userRow } from './core.js';
 import { setPinDialog } from './dm.js';
+import { openStories } from './feed.js';
 import { refreshBadges, applyMe } from './app.js';
 
 // ---------- grid ----------
@@ -37,91 +38,166 @@ function gridPaginate(grid, scope, userId, cleanups) {
 
 // ---------- profile ----------
 export async function viewProfile(root, cleanups, username) {
+  document.body.classList.add('profile-mode');
+  cleanups.push(() => document.body.classList.remove('profile-mode'));
   const { data: p, error } = await sb.from('profiles').select('*').eq('username', username.toLowerCase()).maybeSingle();
   if (error) return fail(error);
+  const isMe = p?.id === state.me.id;
+
+  // Header: search on the left, settings (own) on the right
+  root.append(h('header', { class: 'profile-bar' },
+    isMe ? h('a', { href: '#/search', class: 'icon-btn', 'aria-label': 'Search people' }, icon('search', 24))
+         : h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/') }, icon('back', 26)),
+    h('span', { class: 'grow' }),
+    isMe ? h('a', { href: '#/settings', class: 'icon-btn', 'aria-label': 'Settings' }, icon('settings', 24))
+         : h('a', { href: '#/search', class: 'icon-btn', 'aria-label': 'Search people' }, icon('search', 24))));
+
   if (!p) { root.append(h('p', { class: 'muted center pad' }, 'This account does not exist.')); return; }
-  const isMe = p.id === state.me.id;
   const { data: st, error: e2 } = await sb.rpc('profile_stats', { p_user: p.id });
   if (e2) return fail(e2);
   const s = st[0];
   const canView = isMe || !p.is_private || s.i_follow === 'accepted';
 
-  const stat = (n, label, fn) => h('button', { class: 'stat', onclick: fn, disabled: !fn }, h('strong', {}, n.toLocaleString()), h('span', { class: 'small' }, label));
-  const followBtn = h('button', { class: 'btn grow' });
-  function drawFollow() {
+  const stat = (n, label, fn) => h('button', { class: 'stat', onclick: fn, disabled: !fn },
+    h('strong', {}, n.toLocaleString()), h('span', { class: 'small muted' }, label));
+
+  let actions;
+  if (isMe) {
+    actions = h('div', { class: 'profile-actions' },
+      h('a', { class: 'btn ghost grow', href: '#/edit' }, 'Edit profile'),
+      h('button', { class: 'btn ghost square', 'aria-label': 'Create', onclick: createMenu }, icon('plus', 22)));
+  } else {
+    const followBtn = h('button', { class: 'btn grow' });
     const f = s.i_follow;
     followBtn.className = 'btn grow ' + (f ? 'ghost' : 'primary');
     followBtn.textContent = f === 'accepted' ? 'Following' : f === 'pending' ? 'Requested' : s.follows_me === 'accepted' ? 'Follow back' : 'Follow';
+    followBtn.onclick = async () => {
+      if (s.i_follow) {
+        if (s.i_follow === 'accepted' && !await confirmDialog(`Unfollow ${p.username}?`, 'Unfollow')) return;
+        const { error: err } = await sb.from('follows').delete().eq('follower_id', state.me.id).eq('following_id', p.id);
+        if (err) return fail(err);
+      } else {
+        const { error: err } = await sb.from('follows').insert({ follower_id: state.me.id, following_id: p.id });
+        if (err) return fail(err);
+      }
+      go(location.hash);
+    };
+    actions = h('div', { class: 'profile-actions' }, followBtn,
+      h('button', { class: 'btn ghost grow', onclick: async () => {
+        const { data, error: err } = await sb.rpc('start_direct', { p_other: p.id });
+        if (err) return fail(err);
+        go('#/c/' + data);
+      } }, 'Message'));
   }
-  followBtn.onclick = async () => {
-    if (s.i_follow) {
-      if (s.i_follow === 'accepted' && !await confirmDialog(`Unfollow ${p.username}?`, 'Unfollow')) return;
-      const { error: err } = await sb.from('follows').delete().eq('follower_id', state.me.id).eq('following_id', p.id);
-      if (err) return fail(err);
-      if (s.i_follow === 'accepted') s.followers--;
-      s.i_follow = null;
-    } else {
-      const { data, error: err } = await sb.from('follows').insert({ follower_id: state.me.id, following_id: p.id }).select('status').single();
-      if (err) return fail(err);
-      s.i_follow = data.status;
-      if (data.status === 'accepted') s.followers++;
-    }
-    go(location.hash);
-  };
-  drawFollow();
 
-  const actions = isMe
-    ? h('div', { class: 'row gap-s' }, h('a', { class: 'btn ghost grow', href: '#/edit' }, 'Edit profile'), h('a', { class: 'btn ghost grow', href: '#/settings' }, 'Settings'))
-    : h('div', { class: 'row gap-s' }, followBtn,
-        h('button', { class: 'btn ghost grow', onclick: async () => {
-          const { data, error: err } = await sb.rpc('start_direct', { p_other: p.id });
-          if (err) return fail(err);
-          go('#/c/' + data);
-        } }, 'Message'));
-
+  const highlightsRow = h('div', { class: 'highlights' });
   root.append(h('section', { class: 'profile' },
-    h('div', { class: 'profile-top' }, h('h2', {}, p.username, p.is_private ? icon('lock', 16, 'muted') : null)),
-    h('div', { class: 'profile-head' }, avatar(p.avatar_path, 86),
-      h('div', { class: 'stats' },
-        stat(s.posts, s.posts === 1 ? 'post' : 'posts'),
-        stat(s.followers, s.followers === 1 ? 'follower' : 'followers', canView ? () => followList(p, 'followers') : null),
-        stat(s.following, 'following', canView ? () => followList(p, 'following') : null))),
-    p.full_name ? h('div', { class: 'strong' }, p.full_name) : null,
+    avatar(p.avatar_path, 96),
+    h('h1', { class: 'display-name' }, p.full_name || p.username),
+    h('div', { class: 'handle muted' }, '@' + p.username, p.is_private ? icon('lock', 14) : null),
+    h('div', { class: 'stats' },
+      stat(s.posts, s.posts === 1 ? 'Post' : 'Posts'),
+      stat(s.followers, s.followers === 1 ? 'Follower' : 'Followers', canView ? () => followList(p, 'followers') : null),
+      stat(s.following, 'Following', canView ? () => followList(p, 'following') : null)),
     p.bio ? h('p', { class: 'bio' }, p.bio) : null,
     !isMe && s.follows_me === 'accepted' ? h('p', { class: 'muted small' }, 'Follows you') : null,
-    actions));
-
-  if (isMe) {
-    const q = h('input', { type: 'search', class: 'input', placeholder: 'Search for friends' });
-    const res = h('div', { class: 'list' });
-    q.oninput = debounce(async () => {
-      try {
-        const users = await searchUsers(q.value, 8);
-        await signUrls(users.map(u => u.avatar_path));
-        res.replaceChildren(...users.map(u => h('a', { href: '#/u/' + u.username }, userRow(u))));
-      } catch (e) { fail(e); }
-    });
-    root.append(h('div', { class: 'pad-x' }, q, res));
-  }
+    actions),
+    canView ? highlightsRow : null);
 
   if (!canView) {
     root.append(h('div', { class: 'private-gate' }, icon('lock', 40), h('strong', {}, 'This account is private'),
-      h('p', { class: 'muted' }, 'Follow this account to see their posts, reels and stories.')));
+      h('p', { class: 'muted' }, 'Follow this account to see their posts, reels, stories and highlights.')));
     return;
   }
-  let tab = 'user';
-  const tabs = h('div', { class: 'tabs icon-tabs' });
-  const holder = h('div');
-  root.append(tabs, holder);
-  const drawTab = () => {
-    tabs.replaceChildren(
-      h('button', { class: 'tab' + (tab === 'user' ? ' on' : ''), 'aria-label': 'Posts', onclick: () => { tab = 'user'; drawTab(); } }, icon('grid', 22)),
-      h('button', { class: 'tab' + (tab === 'user_reels' ? ' on' : ''), 'aria-label': 'Reels', onclick: () => { tab = 'user_reels'; drawTab(); } }, icon('reels', 22)));
-    const grid = h('div', { class: 'grid' });
-    holder.replaceChildren(grid);
-    gridPaginate(grid, tab, p.id, cleanups);
-  };
-  drawTab();
+
+  async function loadHighlights() {
+    const { data, error: err } = await sb.rpc('profile_highlights', { p_user: p.id });
+    if (err) return fail(err);
+    await signUrls(data.map(x => x.cover_path));
+    const items = data.map(hl => {
+      const cover = hl.cover_type === 'video'
+        ? h('video', { muted: true, playsinline: true, preload: 'metadata' })
+        : h('img', { alt: '' });
+      signUrls([hl.cover_path]).then(get => { cover.src = get(hl.cover_path) + (hl.cover_type === 'video' ? '#t=0.1' : ''); });
+      const el = h('button', { class: 'hl-item' }, h('div', { class: 'hl-cover' }, cover), h('span', { class: 'small ellipsis' }, hl.title));
+      el.onclick = () => openStories([{ author_id: p.id, username: p.username, avatar_path: p.avatar_path,
+        highlight: { id: hl.id, title: hl.title, owner_id: p.id }, onEdit: () => highlightEditor(hl) }], 0, loadHighlights);
+      return el;
+    });
+    if (isMe) items.push(h('button', { class: 'hl-item', onclick: () => highlightEditor(null) },
+      h('div', { class: 'hl-cover add' }, icon('plus', 24)), h('span', { class: 'small' }, 'New')));
+    highlightsRow.replaceChildren(...items);
+    highlightsRow.hidden = !items.length;
+  }
+  loadHighlights();
+
+  function createMenu() {
+    sheet([
+      { label: 'Post', run: () => go('#/create/post') },
+      { label: 'Reel', run: () => go('#/create/reel') },
+      { label: 'Story', run: () => go('#/create/story') },
+      { label: 'Highlight', run: () => highlightEditor(null) },
+      { label: 'Note', run: () => go('#/create/note') },
+    ]);
+  }
+
+  async function highlightEditor(existing) {
+    const title = h('input', { class: 'input', maxlength: 30, placeholder: 'Highlight name' });
+    title.value = existing?.title || '';
+    const grid = h('div', { class: 'hl-pick' }, h('div', { class: 'spinner' }));
+    const save = h('button', { class: 'btn primary block' }, existing ? 'Save changes' : 'Create highlight');
+    const m = modal(existing ? 'Edit highlight' : 'New highlight', [
+      title, h('p', { class: 'muted small' }, 'Choose stories to keep on your profile. Stories older than 24 hours can be added too.'), grid, save]);
+    const [{ data: stories, error: err }, cur] = await Promise.all([
+      sb.from('stories').select('id,media_path,media_type,created_at').eq('author_id', state.me.id).order('created_at', { ascending: false }).limit(300),
+      existing ? sb.from('highlight_items').select('story_id,position').eq('highlight_id', existing.id) : Promise.resolve({ data: [] }),
+    ]);
+    if (err) return fail(err);
+    const selected = new Set((cur.data || []).sort((a, b) => a.position - b.position).map(r => r.story_id));
+    if (!stories.length) {
+      grid.replaceChildren(h('p', { class: 'muted center' }, 'You have no stories yet. Add a story first, then save it to a highlight.'),
+        h('button', { class: 'btn ghost block', onclick: () => { m.close(); go('#/create/story'); } }, 'Add a story'));
+      save.disabled = true;
+      return;
+    }
+    const get = await signUrls(stories.map(x => x.media_path));
+    grid.replaceChildren(...stories.map(x => {
+      const media = x.media_type === 'video' ? h('video', { muted: true, playsinline: true, preload: 'metadata', src: get(x.media_path) + '#t=0.1' })
+        : h('img', { src: get(x.media_path), alt: '', loading: 'lazy' });
+      const cell = h('button', { class: 'hl-pick-item' + (selected.has(x.id) ? ' on' : '') }, media,
+        h('span', { class: 'hl-check' }, icon('check', 14)),
+        h('span', { class: 'hl-date small' }, new Date(x.created_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })));
+      cell.onclick = () => { selected.has(x.id) ? selected.delete(x.id) : selected.add(x.id); cell.classList.toggle('on'); };
+      return cell;
+    }));
+    save.onclick = async () => {
+      const name = title.value.trim();
+      if (!name) return toast('Give the highlight a name', 'error');
+      if (!selected.size) return toast('Choose at least one story', 'error');
+      busy(save, true, 'Saving...');
+      try {
+        const order = stories.filter(x => selected.has(x.id)).reverse().map(x => x.id); // oldest first
+        let id = existing?.id;
+        if (id) {
+          const { error: e1 } = await sb.from('highlights').update({ title: name, cover_story_id: order[0] }).eq('id', id);
+          if (e1) throw e1;
+          const { error: e3 } = await sb.from('highlight_items').delete().eq('highlight_id', id);
+          if (e3) throw e3;
+        } else {
+          const { data, error: e1 } = await sb.from('highlights').insert({ title: name, cover_story_id: order[0] }).select('id').single();
+          if (e1) throw e1;
+          id = data.id;
+        }
+        const { error: e4 } = await sb.from('highlight_items').insert(order.map((sid, i) => ({ highlight_id: id, story_id: sid, position: i })));
+        if (e4) throw e4;
+        m.close(); toast(existing ? 'Highlight updated' : 'Highlight created'); loadHighlights();
+      } catch (e) { busy(save, false); fail(e); }
+    };
+  }
+
+  const grid = h('div', { class: 'grid rect' });
+  root.append(grid);
+  gridPaginate(grid, 'user', p.id, cleanups);
 }
 
 async function followList(p, which) {

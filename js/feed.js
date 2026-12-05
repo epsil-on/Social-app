@@ -316,14 +316,16 @@ export async function openStories(authors, startIdx, onClose) {
   function schedule(ms) { clearTimeout(timer); timer = setTimeout(next, Math.max(50, ms)); }
   async function loadAuthor() {
     const a = authors[ai];
-    const { data, error } = await sb.from('stories').select('id,author_id,media_path,media_type,created_at')
-      .eq('author_id', a.author_id).gt('expires_at', new Date().toISOString()).order('created_at');
+    const { data, error } = a.highlight
+      ? await sb.rpc('highlight_stories', { p_highlight: a.highlight.id })
+      : await sb.from('stories').select('id,author_id,media_path,media_type,created_at')
+          .eq('author_id', a.author_id).gt('expires_at', new Date().toISOString()).order('created_at');
     if (error) { fail(error); return close(); }
     stories = data;
     if (!stories.length) return nextAuthor();
     await signUrls(stories.map(s => s.media_path));
     headAv.replaceChildren(avatar(a.avatar_path, 32));
-    headName.textContent = a.username;
+    headName.textContent = a.highlight ? a.highlight.title : a.username;
     bars.replaceChildren(...stories.map(() => h('div', { class: 'bar' }, h('i'))));
     show();
   }
@@ -344,12 +346,25 @@ export async function openStories(authors, startIdx, onClose) {
     }
     stage.replaceChildren(el);
     renderFooter(s);
-    if (s.author_id !== state.me.id && !state.me.ghost_mode) {
+    if (!authors[ai].highlight && s.author_id !== state.me.id && !state.me.ghost_mode) {
       sb.from('story_views').upsert({ story_id: s.id }, { onConflict: 'story_id,viewer_id', ignoreDuplicates: true }).then(() => {});
     }
   }
   function setBarDuration() { const b = bars.children[si]; if (b) b.style.setProperty('--d', duration + 'ms'); }
   function renderFooter(s) {
+    const hl = authors[ai].highlight;
+    if (hl) {
+      footer.replaceChildren(...(hl.owner_id === state.me.id ? [
+        h('button', { class: 'btn ghost light', onclick: () => { close(); authors[ai].onEdit?.(); } }, icon('edit', 18), ' Edit highlight'),
+        h('button', { class: 'btn ghost light', onclick: async () => {
+          pause(true);
+          if (!await confirmDialog(`Delete the highlight "${hl.title}"? The stories themselves are kept.`, 'Delete')) return pause(false);
+          const { error } = await sb.from('highlights').delete().eq('id', hl.id);
+          if (error) return fail(error);
+          toast('Highlight deleted'); close();
+        } }, icon('trash', 18), ' Delete')] : []));
+      return;
+    }
     if (s.author_id === state.me.id) {
       footer.replaceChildren(
         h('button', { class: 'btn ghost light', onclick: () => viewers(s) }, icon('eye', 18), ' Viewers'),
