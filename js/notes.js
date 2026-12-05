@@ -1,0 +1,267 @@
+// Notes: composer, inbox row, viewers, emoji reactions, replies.
+import { sb, state, h, icon, go, toast, fail, modal, confirmDialog, busy, timeAgo, avatar, mediaEl,
+  signUrls, uploadFile, createRecorder, userRow } from './core.js';
+import { openCamera, filteredPhoto, manageCloseFriends } from './create.js';
+
+export const REACTIONS = ['❤️', '😂', '😮', '😢', '😍', '🔥', '👏', '😡'];
+
+// ---------- content ----------
+export function noteContent(n, { big = true } = {}) {
+  return h('div', { class: 'note-content' + (big ? ' big' : '') },
+    n.body ? h('p', { class: 'note-text' }, n.body) : null,
+    n.image_path ? mediaEl({ path: n.image_path, type: 'image' }, { cls: 'note-img' }) : null,
+    n.audio_path ? h('div', { class: 'note-audio' }, h('span', { class: 'row gap-s small strong' }, icon(n.audio_title === 'Voice note' ? 'mic' : 'music', 16), n.audio_title || 'Audio'),
+      mediaEl({ path: n.audio_path, type: 'audio' })) : null,
+    n.location_name ? h('span', { class: 'note-loc' }, icon('pin', 14), n.location_name) : null);
+}
+function bubbleLabel(n) {
+  if (n.body) return [n.body];
+  if (n.audio_path) return [icon(n.audio_title === 'Voice note' ? 'mic' : 'music', 12), n.audio_title || 'Audio'];
+  if (n.location_name) return [icon('pin', 12), n.location_name];
+  return [icon('camera', 12), 'Photo'];
+}
+
+// ---------- inbox row ----------
+export async function loadNotes(row) {
+  const { data: fl } = await sb.from('follows').select('following_id').eq('follower_id', state.me.id).eq('status', 'accepted');
+  const ids = [state.me.id, ...(fl || []).map(f => f.following_id)];
+  const { data, error } = await sb.from('notes').select('*,profiles(id,username,avatar_path)').in('author_id', ids)
+    .gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false });
+  if (error) return fail(error);
+  await signUrls(data.map(n => n.profiles.avatar_path).concat(state.me.avatar_path));
+  const mine = data.find(n => n.author_id === state.me.id);
+  const myItem = h('button', { class: 'note-item', onclick: () => mine ? openMyNote(mine, () => loadNotes(row)) : go('#/create/note') },
+    h('div', { class: 'thought' + (mine ? '' : ' empty') + (mine?.audience === 'close_friends' ? ' cf' : '') },
+      h('span', { class: 'thought-text' }, ...(mine ? bubbleLabel(mine) : ['Share a thought...'])), h('i', { class: 'dot1' }), h('i', { class: 'dot2' })),
+    avatar(state.me.avatar_path, 60), h('span', { class: 'small' }, 'Your note'));
+  row.replaceChildren(myItem, ...data.filter(n => n.author_id !== state.me.id).map(n =>
+    h('button', { class: 'note-item', onclick: () => openNote(n) },
+      h('div', { class: 'note-bubble' + (n.audience === 'close_friends' ? ' cf' : '') }, ...bubbleLabel(n)),
+      avatar(n.profiles.avatar_path, 60), h('span', { class: 'small ellipsis' }, n.profiles.username))));
+}
+
+// ---------- someone else's note: react + reply ----------
+export async function openNote(n) {
+  const bar = h('div', { class: 'react-bar' });
+  let mine = null;
+  const drawBar = () => bar.replaceChildren(...REACTIONS.map(e => h('button', {
+    class: 'react' + (mine === e ? ' on' : ''), 'aria-label': 'React ' + e,
+    onclick: async () => {
+      const prev = mine;
+      mine = prev === e ? null : e; drawBar();
+      const q = mine === null ? sb.from('note_reactions').delete().eq('note_id', n.id).eq('user_id', state.me.id)
+        : prev ? sb.from('note_reactions').update({ emoji: e }).eq('note_id', n.id).eq('user_id', state.me.id)
+        : sb.from('note_reactions').insert({ note_id: n.id, emoji: e });
+      const { error } = await q;
+      if (error) { mine = prev; drawBar(); return fail(error); }
+      if (mine) toast('Reaction sent');
+    } }, e)));
+  drawBar();
+  sb.from('note_reactions').select('emoji').eq('note_id', n.id).eq('user_id', state.me.id).maybeSingle()
+    .then(({ data }) => { mine = data?.emoji || null; drawBar(); });
+
+  const input = h('input', { class: 'input grow', placeholder: 'Reply to ' + n.profiles.username + '...', maxlength: 500 });
+  const send = h('button', { class: 'btn primary', type: 'submit' }, 'Send');
+  const form = h('form', { class: 'row gap-s' }, input, send);
+  const m = modal('', h('div', { class: 'note-view' },
+    h('div', { class: 'note-view-head' }, avatar(n.profiles.avatar_path, 44),
+      h('div', { class: 'grow' }, h('a', { href: '#/u/' + n.profiles.username, class: 'strong', onclick: () => m.close() }, n.profiles.username),
+        h('div', { class: 'muted small' }, timeAgo(n.created_at) + ' ago')),
+      n.audience === 'close_friends' ? h('span', { class: 'cf-tag' }, icon('star', 11), 'Close friends') : null),
+    h('div', { class: 'note-card' }, noteContent(n)),
+    bar, form));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const text = input.value.trim(); if (!text) return;
+    busy(send, true, '...');
+    const { data: conv, error } = await sb.rpc('start_direct', { p_other: n.author_id });
+    if (error) { busy(send, false); return fail(error); }
+    const quoted = n.body ? `"${n.body}"` : n.audio_title ? `"${n.audio_title}"` : n.location_name ? `"${n.location_name}"` : 'your note';
+    const { error: e2 } = await sb.from('messages').insert({ conversation_id: conv, body: `Replied to ${quoted}: ${text}` });
+    busy(send, false);
+    if (e2) return fail(e2);
+    m.close(); toast('Reply sent');
+  };
+}
+
+// ---------- my note: who reacted, delete, replace ----------
+export async function openMyNote(n, onChange) {
+  const list = h('div', { class: 'list' }, h('div', { class: 'spinner' }));
+  const m = modal('Your note', h('div', { class: 'note-view' },
+    h('div', { class: 'note-card' }, noteContent(n)),
+    h('div', { class: 'muted small center' }, (n.audience === 'close_friends' ? 'Close friends · ' : '') +
+      'Expires in ' + Math.max(1, Math.round((new Date(n.expires_at) - Date.now()) / 3600000)) + 'h'),
+    h('h4', {}, 'Reactions'), list,
+    h('div', { class: 'row gap' },
+      h('button', { class: 'btn ghost grow danger-text', onclick: async () => {
+        if (!await confirmDialog('Delete your note?', 'Delete')) return;
+        const { error } = await sb.from('notes').delete().eq('id', n.id);
+        if (error) return fail(error);
+        sb.storage.from('media').remove([n.image_path, n.audio_path].filter(Boolean));
+        m.close(); toast('Note deleted'); onChange?.();
+      } }, 'Delete'),
+      h('button', { class: 'btn primary grow', onclick: () => { m.close(); go('#/create/note'); } }, 'New note'))));
+  const { data, error } = await sb.from('note_reactions').select('emoji, created_at, profiles(id,username,full_name,avatar_path)')
+    .eq('note_id', n.id).order('created_at', { ascending: false });
+  if (error) return fail(error);
+  await signUrls(data.map(r => r.profiles.avatar_path));
+  list.replaceChildren(...(data.length ? data.map(r => userRow(r.profiles, h('span', { class: 'react-show' }, r.emoji)))
+    : [h('p', { class: 'muted center small' }, 'No reactions yet')]));
+}
+
+// ---------- composer ----------
+async function placeName() {
+  const pos = await new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('Location is not available on this device'));
+    navigator.geolocation.getCurrentPosition(res, () => rej(new Error('Location permission was not given')), { timeout: 10000, maximumAge: 600000 });
+  });
+  const { latitude: lat, longitude: lon } = pos.coords;
+  const lang = encodeURIComponent(navigator.language || 'en');
+  const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat=${lat.toFixed(3)}&lon=${lon.toFixed(3)}&accept-language=${lang}`);
+  if (!r.ok) throw new Error('Could not find the place name');
+  const j = await r.json();
+  const a = j.address || {};
+  return [a.city || a.town || a.village || a.municipality || a.county || a.state, a.country].filter(Boolean).join(', ');
+}
+function editText(title, value, placeholder) {
+  return new Promise(resolve => {
+    const input = h('input', { class: 'input', maxlength: 60, placeholder }); input.value = value || '';
+    const form = h('form', { class: 'col gap' }, input, h('button', { class: 'btn primary block', type: 'submit' }, 'Done'));
+    let answered = false;
+    const m = modal(title, form, { onClose: () => { if (!answered) resolve(null); } });
+    setTimeout(() => { input.focus(); input.select(); }, 50);
+    form.onsubmit = (e) => { e.preventDefault(); if (!input.value.trim()) return; answered = true; m.close(); resolve(input.value.trim()); };
+  });
+}
+
+export async function viewNoteComposer(root, cleanups) {
+  root.append(h('header', { class: 'page-head' },
+    h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/inbox') }, icon('back', 26)),
+    h('strong', { class: 'grow center' }, 'New note'), h('span', { style: 'width:38px' })));
+
+  let photo = null, audio = null, location = null, closeOnly = false, recorder = null, recStart = 0, recTimer = null;
+  const urls = [];
+  cleanups.push(() => { urls.forEach(u => URL.revokeObjectURL(u)); recorder?.cancel(); clearInterval(recTimer); });
+
+  const text = h('textarea', { class: 'thought-input', rows: 2, maxlength: 60, placeholder: 'Share a thought...' });
+  const counter = h('span', { class: 'thought-count' }, '0/60');
+  text.oninput = () => { counter.textContent = text.value.length + '/60'; };
+  const attach = h('div', { class: 'note-attach' });
+  const musicPick = h('input', { type: 'file', accept: 'audio/*', class: 'hidden' });
+  const camBtn = h('button', { class: 'note-tool', 'aria-label': 'Take a photo', title: 'Take a photo' }, icon('camera', 20));
+  const musicBtn = h('button', { class: 'note-tool', 'aria-label': 'Add music', title: 'Add music' }, icon('music', 20));
+  const micBtn = h('button', { class: 'note-tool', 'aria-label': 'Record voice', title: 'Record voice' }, icon('mic', 20));
+  const locBtn = h('button', { class: 'note-tool', 'aria-label': 'Share location', title: 'Share location' }, icon('pin', 20));
+  const cfBtn = h('button', { class: 'cf-toggle' });
+  const share = h('button', { class: 'btn primary block' }, 'Share note');
+
+  function drawCf() {
+    cfBtn.replaceChildren(h('span', { class: 'cf-dot' }, icon('star', 12)), 'Close friends');
+    cfBtn.classList.toggle('on', closeOnly);
+    cfBtn.setAttribute('aria-pressed', String(closeOnly));
+  }
+  cfBtn.onclick = async () => {
+    if (!closeOnly) {
+      const { count } = await sb.from('close_friends').select('friend_id', { count: 'exact', head: true }).eq('owner_id', state.me.id);
+      if (!count) {
+        await manageCloseFriends(true);
+        const r = await sb.from('close_friends').select('friend_id', { count: 'exact', head: true }).eq('owner_id', state.me.id);
+        if (!r.count) return;
+      }
+    }
+    closeOnly = !closeOnly; drawCf();
+  };
+  drawCf();
+
+  function chip(ic, label, onRemove, extra) {
+    return h('div', { class: 'note-chip' }, icon(ic, 16), h('span', { class: 'ellipsis grow' }, label), extra || null,
+      h('button', { class: 'icon-btn small', 'aria-label': 'Remove', onclick: onRemove }, icon('x', 14)));
+  }
+  function drawAttach() {
+    attach.replaceChildren(...[
+      photo ? h('div', { class: 'note-photo' }, h('img', { src: photo.url, alt: '' }),
+        h('button', { class: 'icon-btn light remove', 'aria-label': 'Remove photo', onclick: () => { photo = null; drawAttach(); } }, icon('x', 14))) : null,
+      audio ? chip(audio.voice ? 'mic' : 'music', audio.title, () => { audio = null; drawAttach(); },
+        h('audio', { src: audio.url, controls: true, class: 'note-chip-audio' })) : null,
+      location ? chip('pin', location, () => { location = null; drawAttach(); }) : null,
+    ].filter(Boolean));
+    camBtn.classList.toggle('on', !!photo); musicBtn.classList.toggle('on', !!audio && !audio.voice);
+    micBtn.classList.toggle('on', !!audio?.voice); locBtn.classList.toggle('on', !!location);
+  }
+
+  camBtn.onclick = async () => {
+    const f = await openCamera('photo');
+    if (!f) return;
+    const file = f.cameraFilter && f.cameraFilter !== 'normal' ? await filteredPhoto(f, f.cameraFilter) : f;
+    const url = URL.createObjectURL(file); urls.push(url);
+    photo = { file, url }; drawAttach();
+  };
+  musicBtn.onclick = () => musicPick.click();
+  musicPick.onchange = async () => {
+    const f = musicPick.files[0]; musicPick.value = '';
+    if (!f) return;
+    const title = await editText('Song name', f.name.replace(/\.[^.]+$/, '').slice(0, 60), 'Song - Artist');
+    if (!title) return;
+    const url = URL.createObjectURL(f); urls.push(url);
+    audio = { file: f, url, title, voice: false }; drawAttach();
+  };
+  micBtn.onclick = async () => {
+    try {
+      if (!recorder) {
+        recorder = await createRecorder(); recorder.start(); recStart = Date.now();
+        micBtn.classList.add('recording'); micBtn.replaceChildren(icon('stop', 20), h('span', { class: 'rec-time' }, '0s'));
+        recTimer = setInterval(() => {
+          const s = Math.floor((Date.now() - recStart) / 1000);
+          micBtn.querySelector('.rec-time').textContent = s + 's';
+          if (s >= 30) micBtn.click();
+        }, 250);
+      } else {
+        clearInterval(recTimer);
+        const f = await recorder.stop(); recorder = null;
+        micBtn.classList.remove('recording'); micBtn.replaceChildren(icon('mic', 20));
+        if (Date.now() - recStart < 700) return;
+        const url = URL.createObjectURL(f); urls.push(url);
+        audio = { file: f, url, title: 'Voice note', voice: true }; drawAttach();
+      }
+    } catch (e) { recorder = null; clearInterval(recTimer); micBtn.classList.remove('recording'); micBtn.replaceChildren(icon('mic', 20)); fail(e); }
+  };
+  locBtn.onclick = async () => {
+    locBtn.disabled = true;
+    let guess = '';
+    try { guess = await placeName(); } catch (e) { toast(e.message + '. Type the place instead.'); }
+    locBtn.disabled = false;
+    const name = await editText('Location', guess, 'City, country');
+    if (name) { location = name.slice(0, 60); drawAttach(); }
+  };
+
+  share.onclick = async () => {
+    if (!text.value.trim() && !photo && !audio && !location) return toast('Write something or add a photo, music, voice or location', 'error');
+    const uploaded = [];
+    try {
+      busy(share, true, 'Sharing...');
+      const row = { body: text.value.trim(), audience: closeOnly ? 'close_friends' : 'all', location_name: location };
+      if (photo) { row.image_path = await uploadFile(photo.file); uploaded.push(row.image_path); }
+      if (audio) { row.audio_path = await uploadFile(audio.file); row.audio_title = audio.title.slice(0, 80); uploaded.push(row.audio_path); }
+      const { data: old } = await sb.from('notes').select('image_path,audio_path').eq('author_id', state.me.id);
+      const { error } = await sb.from('notes').insert(row);
+      if (error) throw error;
+      const oldFiles = (old || []).flatMap(o => [o.image_path, o.audio_path]).filter(Boolean);
+      if (oldFiles.length) sb.storage.from('media').remove(oldFiles);
+      toast(closeOnly ? 'Note shared with close friends' : 'Note shared for 24 hours'); go('#/inbox');
+    } catch (e) {
+      if (uploaded.length) sb.storage.from('media').remove(uploaded);
+      busy(share, false); fail(e);
+    }
+  };
+
+  await signUrls([state.me.avatar_path]);
+  root.append(h('div', { class: 'note-compose' },
+    h('div', { class: 'thought big' }, text, counter, h('i', { class: 'dot1' }), h('i', { class: 'dot2' })),
+    avatar(state.me.avatar_path, 96),
+    attach,
+    h('div', { class: 'note-tools' }, camBtn, musicBtn, micBtn, locBtn),
+    cfBtn,
+    h('p', { class: 'muted small center' }, 'Notes show at the top of Messages for 24 hours. A new note replaces the old one.'),
+    share, musicPick));
+  setTimeout(() => text.focus(), 100);
+}

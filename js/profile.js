@@ -423,10 +423,10 @@ export async function viewNotifications(root) {
     .eq('user_id', state.me.id).neq('type', 'follow_request').order('created_at', { ascending: false }).limit(100);
   if (error) return fail(error);
   await signUrls(data.map(n => n.actor.avatar_path));
-  const text = { like: 'liked your post.', comment: 'commented: ', follow: 'started following you.', follow_accept: 'accepted your follow request.' };
-  list.replaceChildren(...(data.length ? data.map(n => h('a', { href: n.post_id ? '#/p/' + n.post_id : '#/u/' + n.actor.username, class: 'notif' + (n.is_read ? '' : ' unread') },
+  const text = { like: 'liked your post.', comment: 'commented: ', follow: 'started following you.', follow_accept: 'accepted your follow request.', note_reaction: 'reacted to your note: ' };
+  list.replaceChildren(...(data.length ? data.map(n => h('a', { href: n.post_id ? '#/p/' + n.post_id : n.type === 'note_reaction' ? '#/inbox' : '#/u/' + n.actor.username, class: 'notif' + (n.is_read ? '' : ' unread') },
     avatar(n.actor.avatar_path, 44),
-    h('p', { class: 'grow' }, h('strong', {}, n.actor.username), ' ', text[n.type], n.type === 'comment' ? n.body : '', ' ',
+    h('p', { class: 'grow' }, h('strong', {}, n.actor.username), ' ', text[n.type], n.type === 'comment' || n.type === 'note_reaction' ? n.body : '', ' ',
       h('span', { class: 'muted small' }, timeAgo(n.created_at)))))
     : [h('p', { class: 'muted center pad' }, 'No notifications yet')]));
   if (data.some(n => !n.is_read)) {

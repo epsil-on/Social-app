@@ -1,7 +1,7 @@
 // Feed, posts, comments, reels, stories, create (post / story / reel / note).
 import { filterCss, startCreate } from './create.js';
 import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy, timeAgo, plural,
-  avatar, mediaEl, mediaUrl, signUrls, uploadFile, videoObserver, createRecorder, searchUsers, userRow } from './core.js';
+  avatar, mediaEl, mediaUrl, signUrls, videoObserver, searchUsers, userRow } from './core.js';
 
 // ---------- pagination ----------
 export function paginate(list, scope, { user = null, render = postCard, pageSize = 10, onEmpty, cleanups } = {}) {
@@ -430,91 +430,3 @@ export async function openStories(authors, startIdx, onClose) {
 }
 
 // ---------- create ----------
-export async function viewNote(root, cleanups) {
-  root.append(h('header', { class: 'page-head' },
-    h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/inbox') }, icon('back', 26)),
-    h('strong', {}, 'New note')));
-  const body = h('div', { class: 'pad' });
-  root.append(body);
-  return createNote(body, cleanups);
-}
-
-async function createNote(body, cleanups) {
-  const current = h('div');
-  body.append(current);
-  const { data: existing } = await sb.from('notes').select('*').eq('author_id', state.me.id).gt('expires_at', new Date().toISOString()).maybeSingle();
-  if (existing) current.append(h('div', { class: 'card' },
-    h('div', { class: 'muted small' }, 'Your current note · expires in ' + Math.max(1, Math.round((new Date(existing.expires_at) - Date.now()) / 3600000)) + 'h'),
-    noteContent(existing),
-    h('button', { class: 'btn ghost danger-text', onclick: async () => {
-      const { error } = await sb.from('notes').delete().eq('id', existing.id);
-      if (error) return fail(error);
-      sb.storage.from('media').remove([existing.image_path, existing.audio_path].filter(Boolean));
-      current.replaceChildren(); toast('Note deleted');
-    } }, 'Delete note')));
-
-  const text = h('input', { class: 'input', maxlength: 60, placeholder: 'Share a thought... (60 characters)' });
-  const counter = h('span', { class: 'muted small' }, '0/60');
-  text.oninput = () => counter.textContent = text.value.length + '/60';
-  let image = null, audio = null;
-  const imgPick = h('input', { type: 'file', accept: 'image/*', class: 'hidden' });
-  const audPick = h('input', { type: 'file', accept: 'audio/*', class: 'hidden' });
-  const attach = h('div', { class: 'note-attach' });
-  const audioTitle = h('input', { class: 'input', maxlength: 80, placeholder: 'Song or audio title (optional)' });
-  const recBtn = h('button', { class: 'btn ghost' }, icon('mic', 18), ' Record');
-  let recorder = null;
-  recBtn.onclick = async () => {
-    try {
-      if (!recorder) {
-        recorder = await createRecorder(); recorder.start();
-        recBtn.replaceChildren(icon('stop', 18), ' Stop recording'); recBtn.classList.add('recording');
-        cleanups.push(() => recorder?.cancel());
-      } else {
-        audio = await recorder.stop(); recorder = null;
-        recBtn.replaceChildren(icon('mic', 18), ' Record'); recBtn.classList.remove('recording');
-        if (!audioTitle.value) audioTitle.value = 'Voice note';
-        renderAttach();
-      }
-    } catch (e) { fail(e); recorder = null; }
-  };
-  imgPick.onchange = () => { image = imgPick.files[0] || null; renderAttach(); };
-  audPick.onchange = () => { audio = audPick.files[0] || null; if (audio && !audioTitle.value) audioTitle.value = audio.name.replace(/\.[^.]+$/, ''); renderAttach(); };
-  function renderAttach() {
-    attach.replaceChildren(...[
-      image ? h('div', { class: 'preview small' }, h('img', { src: URL.createObjectURL(image), alt: '' }),
-        h('button', { class: 'icon-btn light remove', onclick: () => { image = null; renderAttach(); } }, icon('x', 14))) : null,
-      audio ? h('div', { class: 'row gap-s' }, h('audio', { controls: true, src: URL.createObjectURL(audio) }),
-        h('button', { class: 'icon-btn', onclick: () => { audio = null; renderAttach(); } }, icon('x', 16))) : null].filter(Boolean));
-  }
-  const share = h('button', { class: 'btn primary block' }, 'Share note');
-  share.onclick = async () => {
-    if (!text.value.trim() && !image && !audio) return toast('Add text, a picture or audio', 'error');
-    try {
-      busy(share, true, 'Uploading...');
-      const row = { body: text.value.trim() };
-      if (image) row.image_path = await uploadFile(image);
-      if (audio) { row.audio_path = await uploadFile(audio); row.audio_title = audioTitle.value.trim() || null; }
-      busy(share, true, 'Sharing...');
-      const { error } = await sb.from('notes').insert(row);
-      if (error) throw error;
-      if (existing) sb.storage.from('media').remove([existing.image_path, existing.audio_path].filter(Boolean));
-      toast('Note shared for 24 hours'); go('#/inbox');
-    } catch (e) { busy(share, false); fail(e); }
-  };
-  body.append(h('div', { class: 'card col gap' },
-    h('div', { class: 'row between' }, h('strong', {}, 'New note'), counter), text,
-    h('div', { class: 'row gap-s wrap' },
-      h('button', { class: 'btn ghost', onclick: () => imgPick.click() }, icon('image', 18), ' Picture'),
-      h('button', { class: 'btn ghost', onclick: () => audPick.click() }, icon('music', 18), ' Song / audio file'),
-      recBtn),
-    imgPick, audPick, attach, audioTitle, share,
-    h('p', { class: 'muted small' }, 'Notes appear at the top of Messages for your followers and disappear after 24 hours. Sharing a new note replaces the current one.')));
-}
-
-export function noteContent(n) {
-  return h('div', { class: 'note-content' },
-    n.body ? h('p', { class: 'note-text' }, n.body) : null,
-    n.image_path ? mediaEl({ path: n.image_path, type: 'image' }, { cls: 'note-img' }) : null,
-    n.audio_path ? h('div', { class: 'col gap-s' }, h('span', { class: 'row gap-s small' }, icon('music', 16), n.audio_title || 'Audio'),
-      mediaEl({ path: n.audio_path, type: 'audio' })) : null);
-}

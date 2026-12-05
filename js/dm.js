@@ -1,7 +1,7 @@
 // Direct messages: inbox tabs, notes row, chats, groups, requests, locked chats.
 import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy, timeAgo, clock,
   avatar, mediaEl, signUrls, uploadFile, kindOf, createRecorder, searchUsers, userRow, longPress } from './core.js';
-import { noteContent } from './feed.js';
+import { loadNotes } from './notes.js';
 import { refreshBadges } from './app.js';
 
 // ---------- locked chats PIN ----------
@@ -117,40 +117,6 @@ export async function viewInbox(root, cleanups, locked = false) {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'conversation_members', filter: 'user_id=eq.' + state.me.id }, () => load())
     .subscribe();
   cleanups.push(() => sb.removeChannel(ch));
-}
-
-async function loadNotes(row) {
-  const { data: fl } = await sb.from('follows').select('following_id').eq('follower_id', state.me.id).eq('status', 'accepted');
-  const ids = [state.me.id, ...(fl || []).map(f => f.following_id)];
-  const { data, error } = await sb.from('notes').select('*,profiles(id,username,avatar_path)').in('author_id', ids)
-    .gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false });
-  if (error) return fail(error);
-  await signUrls(data.map(n => n.profiles.avatar_path).concat(state.me.avatar_path));
-  const mine = data.find(n => n.author_id === state.me.id);
-  const bubble = (n) => h('div', { class: 'note-bubble' }, n.body || (n.audio_path ? (n.audio_title || 'Audio') : 'Photo'),
-    n.audio_path ? icon('music', 12) : null);
-  const myItem = h('button', { class: 'note-item', onclick: () => go('#/create/note') },
-    mine ? bubble(mine) : h('div', { class: 'note-bubble muted' }, 'Your note'),
-    avatar(state.me.avatar_path, 60), h('span', { class: 'small' }, 'Your note'));
-  row.replaceChildren(myItem, ...data.filter(n => n.author_id !== state.me.id).map(n =>
-    h('button', { class: 'note-item', onclick: () => openNote(n) }, bubble(n), avatar(n.profiles.avatar_path, 60),
-      h('span', { class: 'small ellipsis' }, n.profiles.username))));
-}
-
-function openNote(n) {
-  const input = h('input', { class: 'input grow', placeholder: 'Reply to ' + n.profiles.username + '...', maxlength: 500 });
-  const form = h('form', { class: 'row gap-s' }, input, h('button', { class: 'btn primary', type: 'submit' }, 'Send'));
-  const m = modal(n.profiles.username + '\'s note', [h('p', { class: 'muted small' }, timeAgo(n.created_at) + ' ago'), noteContent(n), form]);
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    const text = input.value.trim(); if (!text) return;
-    const { data: conv, error } = await sb.rpc('start_direct', { p_other: n.author_id });
-    if (error) return fail(error);
-    const quoted = n.body ? `"${n.body}"` : n.audio_title ? `"${n.audio_title}"` : 'your note';
-    const { error: e2 } = await sb.from('messages').insert({ conversation_id: conv, body: `Replied to ${quoted}: ${text}` });
-    if (e2) return fail(e2);
-    m.close(); toast('Reply sent');
-  };
 }
 
 export function newMessage() {

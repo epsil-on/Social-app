@@ -1,6 +1,7 @@
 // App shell: auth, routing, navigation, badges, realtime alerts.
 import { sb, state, h, icon, go, toast, fail, modal, busy, debounce, longPress, avatar, APP_NAME } from './core.js';
-import { viewFeed, viewPost, viewReels, viewNote } from './feed.js';
+import { viewFeed, viewPost, viewReels } from './feed.js';
+import { viewNoteComposer } from './notes.js';
 import { viewCreateMedia, openCreateMenu } from './create.js';
 import { viewInbox, viewChat, unlockLocked } from './dm.js';
 import { viewProfile, viewEdit, viewSearch, viewNotifications, viewSettings, viewPeriod } from './profile.js';
@@ -137,7 +138,7 @@ function startGlobalRealtime() {
 const routes = [
   [/^#?\/?$/, viewFeed, 'home'],
   [/^#\/reels$/, viewReels, 'reels'],
-  [/^#\/create\/note$/, viewNote, 'inbox'],
+  [/^#\/create\/note$/, viewNoteComposer, 'inbox'],
   [/^#\/create(?:\/(post|story|reel))?$/, viewCreateMedia, 'create'],
   [/^#\/inbox$/, (r, c) => viewInbox(r, c, false), 'inbox'],
   [/^#\/locked$/, (r, c) => viewInbox(r, c, true), 'inbox'],

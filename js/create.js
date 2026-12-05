@@ -60,7 +60,7 @@ function drawCover(ctx, src, sw, sh, W, H) {
   ctx.drawImage(src, (W - sw * s) / 2, (H - sh * s) / 2, sw * s, sh * s);
 }
 // Photo with filter, longest side 1600px, saved as JPEG
-async function filteredPhoto(file, name) {
+export async function filteredPhoto(file, name) {
   const url = URL.createObjectURL(file);
   try {
     const img = await loadImage(url);

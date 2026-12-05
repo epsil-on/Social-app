@@ -72,7 +72,7 @@ const P = {
   mute: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="m22 9-6 6M16 9l6 6"/>',
   play: '<path d="m7 4 13 8-13 8z"/>',
   pause: '<path d="M7 4h4v16H7zM14 4h4v16h-4z"/>',
-  music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  music: '<g fill="currentColor" stroke="none"><path d="M8.6 5.6 20.4 2.4v4.2L8.6 9.8z"/><rect x="8.6" y="6" width="1.7" height="11.4"/><rect x="18.7" y="2.8" width="1.7" height="11.6"/><ellipse cx="7" cy="17.6" rx="3" ry="2.3" transform="rotate(-20 7 17.6)"/><ellipse cx="17.1" cy="14.6" rx="3" ry="2.3" transform="rotate(-20 17.1 14.6)"/></g>',
   note: '<path d="M4 5h16v11H9l-5 4z"/>',
   add: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
