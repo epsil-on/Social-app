@@ -823,3 +823,52 @@ language sql stable security definer set search_path = public as $$
     and exists (select 1 from vis where vis.highlight_id = h.id)
   order by h.created_at;
 $$;
+
+-- =========================================================
+-- NOTES V2: location, close friends audience, emoji reactions
+-- =========================================================
+alter table public.notes
+  add column audience text not null default 'all' check (audience in ('all','close_friends')),
+  add column location_name text check (char_length(location_name) <= 60),
+  drop constraint notes_check,
+  add constraint notes_has_content check (body <> '' or image_path is not null or audio_path is not null or location_name is not null),
+  add constraint notes_own_files check ((image_path is null or image_path like author_id::text || '/%')
+                                   and (audio_path is null or audio_path like author_id::text || '/%'));
+drop policy "notes visible" on public.notes;
+create policy "notes visible" on public.notes for select to authenticated
+  using (author_id = auth.uid()
+     or (expires_at > now() and public.can_view(author_id)
+         and (audience = 'all' or public.is_close_friend(author_id))));
+create table public.note_reactions (
+  note_id uuid not null references public.notes on delete cascade,
+  user_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  emoji text not null check (emoji in ('❤️','😂','😮','😢','😍','🔥','👏','😡')),
+  created_at timestamptz not null default now(),
+  primary key (note_id, user_id)
+);
+alter table public.note_reactions enable row level security;
+create policy "see own or reactions on my note" on public.note_reactions for select to authenticated
+  using (user_id = auth.uid() or exists (select 1 from notes n where n.id = note_id and n.author_id = auth.uid()));
+create policy "react to visible notes" on public.note_reactions for insert to authenticated
+  with check (user_id = auth.uid() and exists (select 1 from notes n where n.id = note_id and n.author_id <> auth.uid()));
+create policy "change own reaction" on public.note_reactions for update to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy "remove own reaction" on public.note_reactions for delete to authenticated using (user_id = auth.uid());
+revoke update on public.note_reactions from authenticated, anon;
+grant update (emoji) on public.note_reactions to authenticated;
+create trigger note_reactions_server_time before insert on public.note_reactions for each row execute function public.force_server_times();
+alter table public.notifications drop constraint notifications_type_check,
+  add constraint notifications_type_check check (type in ('like','comment','follow','follow_request','follow_accept','note_reaction'));
+create or replace function public.notify_note_reaction() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_author uuid;
+begin
+  select author_id into v_author from notes where id = new.note_id;
+  if v_author is null or v_author = new.user_id then return new; end if;
+  delete from notifications where user_id = v_author and actor_id = new.user_id and type = 'note_reaction';
+  insert into notifications (user_id, actor_id, type, body) values (v_author, new.user_id, 'note_reaction', new.emoji);
+  return new;
+end $$;
+revoke execute on function public.notify_note_reaction() from public, anon, authenticated;
+create trigger note_reactions_notify after insert or update of emoji on public.note_reactions
+  for each row execute function public.notify_note_reaction();
