@@ -309,13 +309,13 @@ export async function viewEdit(root) {
   };
   function drawMusic() {
     const has = newMusic || (me.music_path && !removeMusic);
-    musicBox.replaceChildren(
+    musicBox.replaceChildren(...[
       has ? h('div', { class: 'music-row' }, icon('music', 18),
         h('span', { class: 'grow ellipsis small' }, newMusic ? newMusic.name : 'Current song'),
         h('button', { type: 'button', class: 'link-btn small', onclick: () => musicPick.click() }, 'Change'),
         h('button', { type: 'button', class: 'link-btn small danger-text', onclick: () => { newMusic = null; removeMusic = true; drawMusic(); } }, 'Remove'))
         : h('button', { type: 'button', class: 'btn ghost', onclick: () => musicPick.click() }, icon('music', 18), ' Choose an audio file'),
-      has ? mTitle : null, has ? mArtist : null, musicPick);
+      has ? mTitle : null, has ? mArtist : null, musicPick].filter(Boolean));
   }
   drawMusic();
 
