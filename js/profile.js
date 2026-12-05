@@ -65,7 +65,7 @@ export async function viewProfile(root, cleanups, username) {
   if (isMe) {
     actions = h('div', { class: 'profile-actions' },
       h('a', { class: 'btn ghost grow', href: '#/edit' }, 'Edit profile'),
-      h('button', { class: 'btn ghost square', 'aria-label': 'Create', onclick: createMenu }, icon('plus', 22)));
+      h('button', { class: 'btn ghost square', 'aria-label': 'Create', onclick: createMenu }, icon('add', 22)));
   } else {
     const followBtn = h('button', { class: 'btn grow' });
     const f = s.i_follow;
@@ -125,7 +125,7 @@ export async function viewProfile(root, cleanups, username) {
       return el;
     });
     if (isMe) items.push(h('button', { class: 'hl-item', onclick: () => highlightEditor(null) },
-      h('div', { class: 'hl-cover add' }, icon('plus', 24)), h('span', { class: 'small' }, 'New')));
+      h('div', { class: 'hl-cover add' }, icon('add', 26)), h('span', { class: 'small' }, 'New')));
     highlightsRow.replaceChildren(...items);
     highlightsRow.hidden = !items.length;
   }

@@ -74,7 +74,7 @@ const P = {
   pause: '<path d="M7 4h4v16H7zM14 4h4v16h-4z"/>',
   music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
   note: '<path d="M4 5h16v11H9l-5 4z"/>',
-  edit2: '<path d="M4 20h16"/>',
+  add: '<path d="M12 5v14M5 12h14"/>',
 };
 export function icon(name, size = 24, cls = '') {
   return h('span', { class: 'ic ' + cls, 'aria-hidden': 'true',
