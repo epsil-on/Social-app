@@ -135,6 +135,8 @@ function editText(title, value, placeholder) {
 }
 
 export async function viewNoteComposer(root, cleanups) {
+  document.body.classList.add('note-mode');
+  cleanups.push(() => document.body.classList.remove('note-mode'));
   root.append(h('header', { class: 'page-head' },
     h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/inbox') }, icon('back', 26)),
     h('strong', { class: 'grow center' }, 'New note'), h('span', { style: 'width:38px' })));
