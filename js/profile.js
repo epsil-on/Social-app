@@ -132,7 +132,7 @@ export async function viewProfile(root, cleanups, username) {
   loadHighlights();
 
   function createMenu() {
-    sheet([
+    sheet('Create', [
       { label: 'Post', run: () => go('#/create/post') },
       { label: 'Reel', run: () => go('#/create/reel') },
       { label: 'Story', run: () => go('#/create/story') },
@@ -155,6 +155,7 @@ export async function viewProfile(root, cleanups, username) {
     if (err) return fail(err);
     const selected = new Set((cur.data || []).sort((a, b) => a.position - b.position).map(r => r.story_id));
     if (!stories.length) {
+      grid.className = 'col gap';
       grid.replaceChildren(h('p', { class: 'muted center' }, 'You have no stories yet. Add a story first, then save it to a highlight.'),
         h('button', { class: 'btn ghost block', onclick: () => { m.close(); go('#/create/story'); } }, 'Add a story'));
       save.disabled = true;

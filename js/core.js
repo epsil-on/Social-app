@@ -135,8 +135,10 @@ export function confirmDialog(text, okLabel = 'Confirm', danger = true) {
     ], { onClose: () => res(false) });
   });
 }
-export function sheet(actions) {
-  const m = modal('', h('div', { class: 'sheet' }, actions.map(a =>
+export function sheet(titleOrActions, maybeActions) {
+  const title = Array.isArray(titleOrActions) ? '' : titleOrActions;
+  const actions = Array.isArray(titleOrActions) ? titleOrActions : maybeActions;
+  const m = modal(title, h('div', { class: 'sheet' }, actions.map(a =>
     h('button', { class: 'sheet-item' + (a.danger ? ' danger' : ''), onclick: () => { m.close(); a.run(); } }, a.label))));
   return m;
 }
