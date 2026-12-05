@@ -720,3 +720,21 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke execute on function public.profile_highlights(uuid), public.highlight_stories(uuid) from public, anon;
 grant execute on function public.profile_highlights(uuid), public.highlight_stories(uuid) to authenticated;
+
+-- =========================================================
+-- PROFILE EXTRAS (location, link, profile music) + private gender
+-- =========================================================
+alter table public.profiles
+  add column location text check (char_length(location) <= 60),
+  add column website text check (website ~ '^https?://[^\s<>"]+$' and char_length(website) <= 200),
+  add column music_path text,
+  add column music_title text check (char_length(music_title) <= 80),
+  add column music_artist text check (char_length(music_artist) <= 80);
+alter table public.profiles
+  add constraint profiles_music_own check (music_path is null or music_path like id::text || '/%'),
+  add constraint profiles_avatar_own check (avatar_path is null or avatar_path like id::text || '/%'),
+  add constraint profiles_music_title check (music_path is null or music_title is not null);
+grant update (location, website, music_path, music_title, music_artist) on public.profiles to authenticated;
+alter table public.user_private add column gender text check (gender in ('male','female'));
+grant select (gender) on public.user_private to authenticated;
+grant update (gender) on public.user_private to authenticated;

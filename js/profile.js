@@ -1,6 +1,6 @@
 // Profile, edit profile, followers, search, notifications, settings, period tracker.
 import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy, timeAgo, debounce,
-  avatar, signUrls, uploadFile, searchUsers, userRow } from './core.js';
+  avatar, signUrls, mediaUrl, uploadFile, searchUsers, userRow } from './core.js';
 import { setPinDialog } from './dm.js';
 import { openStories } from './feed.js';
 import { refreshBadges, applyMe } from './app.js';
@@ -37,6 +37,37 @@ function gridPaginate(grid, scope, userId, cleanups) {
 }
 
 // ---------- profile ----------
+function profileExtras(p) {
+  const items = [];
+  if (p.music_path) {
+    const audio = new Audio();
+    audio.preload = 'none';
+    const btn = h('button', { class: 'music-chip', 'aria-label': 'Play profile song' });
+    const draw = () => btn.replaceChildren(icon(audio.paused ? 'play' : 'pause', 14), icon('music', 14),
+      h('span', { class: 'ellipsis' }, p.music_title + (p.music_artist ? ' · ' + p.music_artist : '')));
+    btn.onclick = async () => {
+      try {
+        if (!audio.src) audio.src = await mediaUrl(p.music_path);
+        audio.paused ? await audio.play() : audio.pause();
+      } catch (e) { fail(e); }
+      draw();
+    };
+    audio.onended = audio.onpause = audio.onplay = draw;
+    window.addEventListener('hashchange', () => audio.pause(), { once: true });
+    draw();
+    items.push(btn);
+  }
+  const line = [];
+  if (p.location) line.push(h('span', { class: 'extra' }, icon('pin', 14), p.location));
+  if (p.website) {
+    let label = p.website;
+    try { const u = new URL(p.website); label = (u.hostname.replace(/^www\./, '') + u.pathname.replace(/\/$/, '')).slice(0, 40); } catch {}
+    line.push(h('a', { class: 'extra link-out', href: p.website, target: '_blank', rel: 'noopener noreferrer nofollow' }, icon('link', 14), label));
+  }
+  if (line.length) items.push(h('div', { class: 'extras-line' }, line));
+  return items.length ? h('div', { class: 'profile-extras' }, items) : null;
+}
+
 export async function viewProfile(root, cleanups, username) {
   document.body.classList.add('profile-mode');
   cleanups.push(() => document.body.classList.remove('profile-mode'));
@@ -100,6 +131,7 @@ export async function viewProfile(root, cleanups, username) {
       stat(s.followers, s.followers === 1 ? 'Follower' : 'Followers', canView ? () => followList(p, 'followers') : null),
       stat(s.following, 'Following', canView ? () => followList(p, 'following') : null)),
     p.bio ? h('p', { class: 'bio' }, p.bio) : null,
+    profileExtras(p),
     !isMe && s.follows_me === 'accepted' ? h('p', { class: 'muted small' }, 'Follows you') : null,
     actions),
     canView ? highlightsRow : null);
@@ -227,9 +259,20 @@ async function followList(p, which) {
 }
 
 // ---------- edit profile ----------
+export function normalizeLink(v) {
+  v = v.trim();
+  if (!v) return null;
+  if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
+  try {
+    const u = new URL(v);
+    if (!['http:', 'https:'].includes(u.protocol) || !u.hostname.includes('.')) return undefined;
+    return u.href.length <= 200 ? u.href : undefined;
+  } catch { return undefined; }
+}
+
 export async function viewEdit(root) {
   const me = state.me;
-  let newAvatar = null;
+  let newAvatar = null, newMusic = null, removeMusic = false;
   const av = avatar(me.avatar_path, 90);
   const pick = h('input', { type: 'file', accept: 'image/*', class: 'hidden' });
   pick.onchange = () => {
@@ -240,6 +283,42 @@ export async function viewEdit(root) {
   const user = h('input', { class: 'input', maxlength: 30, value: me.username, autocapitalize: 'off' });
   const userHint = h('span', { class: 'small muted' });
   const bio = h('textarea', { class: 'input', maxlength: 300, rows: 4 }); bio.value = me.bio;
+
+  // Gender (private)
+  const { data: priv } = await sb.from('user_private').select('gender').eq('user_id', me.id).maybeSingle();
+  let gender = priv?.gender || null;
+  const genderSeg = h('div', { class: 'seg-choice' });
+  const drawGender = () => genderSeg.replaceChildren(...[['female', 'Female'], ['male', 'Male']].map(([v, label]) =>
+    h('button', { type: 'button', class: gender === v ? 'on' : '', 'aria-pressed': String(gender === v),
+      onclick: () => { gender = gender === v ? null : v; drawGender(); } }, label)));
+  drawGender();
+
+  const location = h('input', { class: 'input', maxlength: 60, placeholder: 'City, country', value: me.location || '' });
+  const website = h('input', { class: 'input', maxlength: 200, type: 'url', inputmode: 'url', autocapitalize: 'off', placeholder: 'yourwebsite.com', value: me.website || '' });
+
+  // Profile music
+  const musicBox = h('div', { class: 'col gap-s' });
+  const musicPick = h('input', { type: 'file', accept: 'audio/*', class: 'hidden' });
+  const mTitle = h('input', { class: 'input', maxlength: 80, placeholder: 'Song title', value: me.music_title || '' });
+  const mArtist = h('input', { class: 'input', maxlength: 80, placeholder: 'Artist (optional)', value: me.music_artist || '' });
+  musicPick.onchange = () => {
+    const f = musicPick.files[0]; if (!f) return;
+    newMusic = f; removeMusic = false;
+    if (!mTitle.value) mTitle.value = f.name.replace(/\.[^.]+$/, '').slice(0, 80);
+    drawMusic();
+  };
+  function drawMusic() {
+    const has = newMusic || (me.music_path && !removeMusic);
+    musicBox.replaceChildren(
+      has ? h('div', { class: 'music-row' }, icon('music', 18),
+        h('span', { class: 'grow ellipsis small' }, newMusic ? newMusic.name : 'Current song'),
+        h('button', { type: 'button', class: 'link-btn small', onclick: () => musicPick.click() }, 'Change'),
+        h('button', { type: 'button', class: 'link-btn small danger-text', onclick: () => { newMusic = null; removeMusic = true; drawMusic(); } }, 'Remove'))
+        : h('button', { type: 'button', class: 'btn ghost', onclick: () => musicPick.click() }, icon('music', 18), ' Choose an audio file'),
+      has ? mTitle : null, has ? mArtist : null, musicPick);
+  }
+  drawMusic();
+
   const save = h('button', { class: 'btn primary block' }, 'Save');
   user.oninput = debounce(async () => {
     const v = user.value.trim().toLowerCase();
@@ -248,17 +327,43 @@ export async function viewEdit(root) {
     userHint.textContent = data ? 'Available' : 'Not available (3-30 characters: a-z, 0-9, dot, underscore)';
     userHint.className = 'small ' + (data ? 'ok-text' : 'danger-text');
   }, 350);
+
   save.onclick = async () => {
+    const link = normalizeLink(website.value);
+    if (link === undefined) return toast('The link is not a valid web address', 'error');
+    const hasMusic = newMusic || (me.music_path && !removeMusic);
+    if (hasMusic && !mTitle.value.trim()) return toast('Add a song title', 'error');
+    const uploaded = [];
     try {
       busy(save, true, 'Saving...');
-      const patch = { full_name: name.value.trim(), username: user.value.trim().toLowerCase(), bio: bio.value.trim() };
-      if (newAvatar) patch.avatar_path = await uploadFile(newAvatar);
+      const patch = { full_name: name.value.trim(), username: user.value.trim().toLowerCase(), bio: bio.value.trim(),
+        location: location.value.trim() || null, website: link };
+      if (newAvatar) { patch.avatar_path = await uploadFile(newAvatar); uploaded.push(patch.avatar_path); }
+      if (newMusic) {
+        busy(save, true, 'Uploading song...');
+        patch.music_path = await uploadFile(newMusic); uploaded.push(patch.music_path);
+      }
+      if (removeMusic) Object.assign(patch, { music_path: null, music_title: null, music_artist: null });
+      else if (hasMusic) Object.assign(patch, { music_title: mTitle.value.trim(), music_artist: mArtist.value.trim() || null });
       const { data, error } = await sb.from('profiles').update(patch).eq('id', me.id).select().single();
-      if (error) throw error.code === '23505' ? new Error('That username is taken') : error.code === '23514' ? new Error('Username: 3-30 characters, a-z, 0-9, dot or underscore') : error;
-      if (newAvatar && me.avatar_path) sb.storage.from('media').remove([me.avatar_path]);
+      if (error) {
+        if (error.code === '23505') throw new Error('That username is taken');
+        if (error.code === '23514' && /username/.test(error.message)) throw new Error('Username: 3-30 characters, a-z, 0-9, dot or underscore');
+        throw error;
+      }
+      const { error: e2 } = await sb.from('user_private').update({ gender }).eq('user_id', me.id);
+      if (e2) throw e2;
+      const old = [];
+      if (newAvatar && me.avatar_path) old.push(me.avatar_path);
+      if ((newMusic || removeMusic) && me.music_path) old.push(me.music_path);
+      if (old.length) sb.storage.from('media').remove(old);
       applyMe(data); toast('Profile saved'); go('#/u/' + data.username);
-    } catch (e) { busy(save, false); fail(e); }
+    } catch (e) {
+      if (uploaded.length) sb.storage.from('media').remove(uploaded);
+      busy(save, false); fail(e);
+    }
   };
+
   root.append(h('div', { class: 'pad col gap' },
     h('div', { class: 'col center gap-s' }, av, h('button', { class: 'link-btn strong', onclick: () => pick.click() }, 'Change photo'), pick,
       me.avatar_path ? h('button', { class: 'link-btn danger-text small', onclick: async () => {
@@ -269,6 +374,11 @@ export async function viewEdit(root) {
     h('label', { class: 'field' }, h('span', {}, 'Name'), name),
     h('label', { class: 'field' }, h('span', {}, 'Username'), user, userHint),
     h('label', { class: 'field' }, h('span', {}, 'Bio'), bio),
+    h('div', { class: 'field' }, h('span', {}, 'Gender'), genderSeg,
+      h('span', { class: 'small muted' }, 'Private. Not shown on your profile.')),
+    h('label', { class: 'field' }, h('span', {}, 'Location'), location),
+    h('label', { class: 'field' }, h('span', {}, 'Link'), website),
+    h('div', { class: 'field' }, h('span', {}, 'Profile music'), musicBox),
     save));
 }
 
