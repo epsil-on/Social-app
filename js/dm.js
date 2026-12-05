@@ -424,9 +424,9 @@ export async function viewChat(root, cleanups, convId) {
       const p = data[0];
       await signUrls([p.avatar_path, p.media[0].path]);
       box.className = 'shared-post click';
-      box.replaceChildren(h('div', { class: 'row gap-s pad-s' }, avatar(p.avatar_path, 24), h('strong', { class: 'small' }, p.username)),
+      box.replaceChildren(...[h('div', { class: 'row gap-s pad-s' }, avatar(p.avatar_path, 24), h('strong', { class: 'small' }, p.username)),
         mediaEl(p.media[0], { autoplay: false, cls: 'shared-media' }),
-        p.caption ? h('p', { class: 'small pad-s ellipsis' }, p.caption) : null);
+        p.caption ? h('p', { class: 'small pad-s ellipsis' }, p.caption) : null].filter(Boolean));
       box.onclick = () => go('#/p/' + p.id);
     });
     return box;

@@ -359,9 +359,9 @@ export async function openStories(authors, startIdx, onClose) {
       musicEl.loop = true;
       musicEl.play().catch(() => {});
     }
-    headTag.replaceChildren(
+    headTag.replaceChildren(...[
       s.audience === 'close_friends' ? h('span', { class: 'cf-tag' }, icon('star', 11), 'Close friends') : null,
-      s.music_path ? h('span', { class: 'music-tag' }, icon('music', 12), h('span', { class: 'ellipsis' }, s.music_title || 'Music')) : null);
+      s.music_path ? h('span', { class: 'music-tag' }, icon('music', 12), h('span', { class: 'ellipsis' }, s.music_title || 'Music')) : null].filter(Boolean));
     stage.replaceChildren(el);
     renderFooter(s);
     if (!authors[ai].highlight && s.author_id !== state.me.id && !state.me.ghost_mode) {
@@ -480,11 +480,11 @@ async function createNote(body, cleanups) {
   imgPick.onchange = () => { image = imgPick.files[0] || null; renderAttach(); };
   audPick.onchange = () => { audio = audPick.files[0] || null; if (audio && !audioTitle.value) audioTitle.value = audio.name.replace(/\.[^.]+$/, ''); renderAttach(); };
   function renderAttach() {
-    attach.replaceChildren(
+    attach.replaceChildren(...[
       image ? h('div', { class: 'preview small' }, h('img', { src: URL.createObjectURL(image), alt: '' }),
         h('button', { class: 'icon-btn light remove', onclick: () => { image = null; renderAttach(); } }, icon('x', 14))) : null,
       audio ? h('div', { class: 'row gap-s' }, h('audio', { controls: true, src: URL.createObjectURL(audio) }),
-        h('button', { class: 'icon-btn', onclick: () => { audio = null; renderAttach(); } }, icon('x', 16))) : null);
+        h('button', { class: 'icon-btn', onclick: () => { audio = null; renderAttach(); } }, icon('x', 16))) : null].filter(Boolean));
   }
   const share = h('button', { class: 'btn primary block' }, 'Share note');
   share.onclick = async () => {

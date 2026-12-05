@@ -317,7 +317,7 @@ const TEXT_STYLES = {
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const svgUrl = (svg) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 function pillSvg(text, { bg = '#ffffff', fg = '#111111', icon: ic = '' } = {}) {
-  const w = Math.max(120, 28 * text.length * 0.62 + (ic ? 56 : 28) + 28);
+  const w = Math.max(120, Math.round(28 * text.length * 0.7 + (ic ? 58 : 28) + 30));
   return { w, h: 72, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="72" viewBox="0 0 ${w} 72">
     <rect x="2" y="2" width="${w - 4}" height="68" rx="16" fill="${bg}"/>
     ${ic ? `<g transform="translate(20 18)" fill="none" stroke="${fg}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">${ic}</g>` : ''}
@@ -471,13 +471,13 @@ function storyEditor(screen, cleanups, file, back) {
     items.forEach(x => x.el.classList.toggle('sel', x === it));
     itemBar.hidden = !it;
     if (!it) return;
-    itemBar.replaceChildren(
+    itemBar.replaceChildren(...[
       h('button', { class: 'btn light small', onclick: () => { it.scale = Math.max(0.3, it.scale / 1.15); sizeItem(it); } }, 'Smaller'),
       h('button', { class: 'btn light small', onclick: () => { it.scale = Math.min(4, it.scale * 1.15); sizeItem(it); } }, 'Bigger'),
       it.type === 'text' ? h('button', { class: 'btn light small', onclick: async () => {
         const r = await textInput(it); if (r) { Object.assign(it, r); renderText(it); }
       } }, 'Edit') : null,
-      h('button', { class: 'btn light small danger-text', onclick: () => removeItem(it) }, 'Remove'));
+      h('button', { class: 'btn light small danger-text', onclick: () => removeItem(it) }, 'Remove')].filter(Boolean));
   }
   function attachDrag(it) {
     const pts = new Map(); let startDist = 0, startScale = 1, ox = 0, oy = 0;
