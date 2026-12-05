@@ -1,5 +1,5 @@
 // App-shell cache: the interface opens offline; data always comes live from Supabase.
-const CACHE = 'lumen-shell-v3';
+const CACHE = 'lumen-shell-v4';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './js/app.js', './js/core.js', './js/feed.js',
   './js/dm.js', './js/profile.js', './js/create.js', './js/config.js', './icons/icon.svg', './icons/icon-192.png'];
 self.addEventListener('install', e => {

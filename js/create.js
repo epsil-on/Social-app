@@ -159,84 +159,420 @@ function crTop(title, right) {
     h('strong', { class: 'grow center' }, title), right || h('span', { style: 'width:38px' }));
 }
 
+// ---------- face tracking for lenses (MediaPipe Face Landmarker, loaded on first use) ----------
+const MP_VER = '0.10.21';
+let landmarkerPromise = null;
+function loadLandmarker() {
+  if (!landmarkerPromise) {
+    landmarkerPromise = (async () => {
+      const { FilesetResolver, FaceLandmarker } = await import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}/vision_bundle.mjs`);
+      const files = await FilesetResolver.forVisionTasks(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}/wasm`);
+      const opts = (delegate) => ({
+        baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task', delegate },
+        runningMode: 'VIDEO', numFaces: 3,
+      });
+      try { return await FaceLandmarker.createFromOptions(files, opts('GPU')); }
+      catch { return await FaceLandmarker.createFromOptions(files, opts('CPU')); }
+    })();
+    landmarkerPromise.catch(() => { landmarkerPromise = null; });
+  }
+  return landmarkerPromise;
+}
+
+// Lenses are drawn in a face-aligned frame: origin at an anchor point, x along the eye line, unit = eye distance
+function heartPath(ctx, s) {
+  ctx.beginPath();
+  ctx.moveTo(0, s * 0.35);
+  ctx.bezierCurveTo(-s * 0.9, -s * 0.25, -s * 0.45, -s * 0.95, 0, -s * 0.45);
+  ctx.bezierCurveTo(s * 0.45, -s * 0.95, s * 0.9, -s * 0.25, 0, s * 0.35);
+  ctx.closePath();
+}
+function sparkle(ctx, x, y, r) {
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4, rr = i % 2 ? r * 0.3 : r;
+    ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+  }
+  ctx.closePath(); ctx.fill();
+}
+const LENSES = {
+  glasses: {
+    label: 'Shades',
+    draw(ctx, f) {
+      const { d } = f;
+      ctx.save(); ctx.translate(f.mid.x, f.mid.y); ctx.rotate(f.angle);
+      const w = d * 0.78, hgt = d * 0.52, gap = d * 0.5;
+      for (const sx of [-1, 1]) {
+        const g = ctx.createLinearGradient(0, -hgt / 2, 0, hgt / 2);
+        g.addColorStop(0, '#1d1d24'); g.addColorStop(1, '#3b3b48');
+        ctx.fillStyle = g; ctx.strokeStyle = '#0c0c10'; ctx.lineWidth = d * 0.06;
+        ctx.beginPath(); ctx.roundRect(sx * gap - w / 2, -hgt / 2, w, hgt, hgt * 0.45); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = d * 0.035;
+        ctx.beginPath(); ctx.moveTo(sx * gap - w * 0.3, -hgt * 0.22); ctx.lineTo(sx * gap - w * 0.05, -hgt * 0.32); ctx.stroke();
+      }
+      ctx.strokeStyle = '#0c0c10'; ctx.lineWidth = d * 0.07;
+      ctx.beginPath(); ctx.moveTo(-gap + w / 2, -hgt * 0.15); ctx.quadraticCurveTo(0, -hgt * 0.4, gap - w / 2, -hgt * 0.15); ctx.stroke();
+      ctx.restore();
+    },
+  },
+  crown: {
+    label: 'Crown',
+    draw(ctx, f) {
+      const { d } = f;
+      ctx.save(); ctx.translate(f.top.x, f.top.y); ctx.rotate(f.angle); ctx.translate(0, -d * 0.55);
+      const w = d * 1.7, hgt = d * 0.9;
+      const g = ctx.createLinearGradient(0, -hgt, 0, 0);
+      g.addColorStop(0, '#ffe27a'); g.addColorStop(1, '#d99a1c');
+      ctx.fillStyle = g; ctx.strokeStyle = '#a86b0c'; ctx.lineWidth = d * 0.04;
+      ctx.beginPath();
+      ctx.moveTo(-w / 2, 0); ctx.lineTo(-w / 2, -hgt * 0.75); ctx.lineTo(-w / 4, -hgt * 0.35); ctx.lineTo(0, -hgt);
+      ctx.lineTo(w / 4, -hgt * 0.35); ctx.lineTo(w / 2, -hgt * 0.75); ctx.lineTo(w / 2, 0); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      [[-w / 2, -hgt * 0.75, '#e0245e'], [0, -hgt, '#2f80ed'], [w / 2, -hgt * 0.75, '#2fbf71']].forEach(([x, y, c]) => {
+        ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, d * 0.09, 0, 7); ctx.fill();
+      });
+      ctx.fillStyle = '#e0245e'; ctx.beginPath(); ctx.arc(0, -hgt * 0.25, d * 0.1, 0, 7); ctx.fill();
+      ctx.restore();
+    },
+  },
+  puppy: {
+    label: 'Puppy',
+    draw(ctx, f) {
+      const { d } = f;
+      ctx.save(); ctx.translate(f.top.x, f.top.y); ctx.rotate(f.angle);
+      for (const sx of [-1, 1]) {
+        ctx.save(); ctx.translate(sx * d * 0.95, -d * 0.15); ctx.rotate(sx * 0.35);
+        ctx.fillStyle = '#7a4a2a'; ctx.beginPath(); ctx.ellipse(0, d * 0.35, d * 0.32, d * 0.7, 0, 0, 7); ctx.fill();
+        ctx.fillStyle = '#5b341b'; ctx.beginPath(); ctx.ellipse(0, d * 0.45, d * 0.18, d * 0.48, 0, 0, 7); ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+      ctx.save(); ctx.translate(f.nose.x, f.nose.y); ctx.rotate(f.angle);
+      ctx.fillStyle = '#1a1a1a'; ctx.beginPath(); ctx.ellipse(0, 0, d * 0.28, d * 0.2, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.45)'; ctx.beginPath(); ctx.ellipse(-d * 0.08, -d * 0.07, d * 0.07, d * 0.04, 0, 0, 7); ctx.fill();
+      ctx.restore();
+      if (f.mouthOpen > 0.22) {
+        ctx.save(); ctx.translate(f.lowerLip.x, f.lowerLip.y); ctx.rotate(f.angle);
+        const len = d * Math.min(0.9, 0.3 + f.mouthOpen * 1.4);
+        ctx.fillStyle = '#f06b8a'; ctx.beginPath(); ctx.roundRect(-d * 0.2, -d * 0.05, d * 0.4, len, d * 0.2); ctx.fill();
+        ctx.strokeStyle = '#d24d6e'; ctx.lineWidth = d * 0.03; ctx.beginPath(); ctx.moveTo(0, d * 0.02); ctx.lineTo(0, len * 0.7); ctx.stroke();
+        ctx.restore();
+      }
+    },
+  },
+  cat: {
+    label: 'Cat',
+    draw(ctx, f) {
+      const { d } = f;
+      ctx.save(); ctx.translate(f.top.x, f.top.y); ctx.rotate(f.angle);
+      for (const sx of [-1, 1]) {
+        ctx.save(); ctx.translate(sx * d * 0.75, -d * 0.35);
+        ctx.fillStyle = '#2b2b33'; ctx.beginPath(); ctx.moveTo(-d * 0.38, 0); ctx.lineTo(sx * d * 0.12, -d * 0.85); ctx.lineTo(d * 0.38, 0); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#f4a3b8'; ctx.beginPath(); ctx.moveTo(-d * 0.2, -d * 0.05); ctx.lineTo(sx * d * 0.08, -d * 0.6); ctx.lineTo(d * 0.2, -d * 0.05); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+      ctx.save(); ctx.translate(f.nose.x, f.nose.y); ctx.rotate(f.angle);
+      ctx.fillStyle = '#f48aa6'; ctx.beginPath(); ctx.moveTo(-d * 0.13, -d * 0.05); ctx.lineTo(d * 0.13, -d * 0.05); ctx.lineTo(0, d * 0.1); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(30,30,30,.85)'; ctx.lineWidth = d * 0.025; ctx.lineCap = 'round';
+      for (const sx of [-1, 1]) for (const k of [-1, 0, 1]) {
+        ctx.beginPath(); ctx.moveTo(sx * d * 0.3, d * 0.12 + k * d * 0.08); ctx.lineTo(sx * d * 1.0, d * 0.05 + k * d * 0.2); ctx.stroke();
+      }
+      ctx.restore();
+    },
+  },
+  blush: {
+    label: 'Blush',
+    draw(ctx, f) {
+      const { d } = f;
+      for (const c of [f.cheekL, f.cheekR]) {
+        const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, d * 0.45);
+        g.addColorStop(0, 'rgba(255,105,140,.55)'); g.addColorStop(1, 'rgba(255,105,140,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c.x, c.y, d * 0.45, 0, 7); ctx.fill();
+      }
+      ctx.save(); ctx.translate(f.top.x, f.top.y); ctx.rotate(f.angle);
+      ctx.fillStyle = 'rgba(255,255,255,.9)';
+      sparkle(ctx, -d * 0.9, d * 0.1, d * 0.14); sparkle(ctx, d * 1.0, -d * 0.05, d * 0.11); sparkle(ctx, d * 0.6, -d * 0.45, d * 0.08);
+      ctx.restore();
+    },
+  },
+  hearts: {
+    label: 'Hearts',
+    draw(ctx, f) {
+      const { d } = f;
+      for (const e of [f.eyeL, f.eyeR]) {
+        ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(f.angle);
+        ctx.fillStyle = '#e0245e'; heartPath(ctx, d * 0.42); ctx.fill();
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = d * 0.03; ctx.stroke();
+        ctx.restore();
+      }
+    },
+  },
+  mustache: {
+    label: 'Moustache',
+    draw(ctx, f) {
+      const { d } = f;
+      ctx.save(); ctx.translate(f.lip.x, f.lip.y); ctx.rotate(f.angle); ctx.translate(0, -d * 0.12);
+      ctx.fillStyle = '#2a1b12';
+      for (const sx of [-1, 1]) {
+        ctx.beginPath(); ctx.moveTo(0, -d * 0.02);
+        ctx.bezierCurveTo(sx * d * 0.25, -d * 0.2, sx * d * 0.55, -d * 0.12, sx * d * 0.62, d * 0.02);
+        ctx.bezierCurveTo(sx * d * 0.7, -d * 0.12, sx * d * 0.82, -d * 0.08, sx * d * 0.78, -d * 0.2);
+        ctx.bezierCurveTo(sx * d * 0.92, -d * 0.02, sx * d * 0.6, d * 0.14, sx * d * 0.35, d * 0.08);
+        ctx.bezierCurveTo(sx * d * 0.2, d * 0.05, sx * d * 0.08, d * 0.05, 0, d * 0.06);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    },
+  },
+};
+const LENS_ICON = {
+  glasses: '<rect x="2" y="9" width="8" height="6" rx="3" fill="#222"/><rect x="14" y="9" width="8" height="6" rx="3" fill="#222"/><path d="M10 11c1-1 3-1 4 0" stroke="#222" stroke-width="1.6" fill="none"/>',
+  crown: '<path d="M3 18V8l4.5 4L12 5l4.5 7L21 8v10z" fill="#f2b632" stroke="#a86b0c" stroke-width="1"/><circle cx="12" cy="14" r="1.6" fill="#e0245e"/>',
+  puppy: '<ellipse cx="5.5" cy="11" rx="3" ry="6" fill="#7a4a2a"/><ellipse cx="18.5" cy="11" rx="3" ry="6" fill="#7a4a2a"/><ellipse cx="12" cy="15" rx="3" ry="2.2" fill="#1a1a1a"/>',
+  cat: '<path d="M3 13 6 3l5 6zM21 13 18 3l-5 6z" fill="#2b2b33"/><path d="M10 15h4l-2 2.5z" fill="#f48aa6"/><path d="M4 17h5M4 19.5l5-1M15 17h5M15 18.5l5 1" stroke="#333" stroke-width="1"/>',
+  blush: '<circle cx="7" cy="14" r="4" fill="#ff8aa6" opacity=".7"/><circle cx="17" cy="14" r="4" fill="#ff8aa6" opacity=".7"/><path d="M12 3l1 2.5 2.5 1-2.5 1L12 10l-1-2.5-2.5-1 2.5-1z" fill="#f5c542"/>',
+  hearts: '<path d="M7 15s-4.5-2.8-5.5-5.6C.7 7.2 2.2 5 4.3 5 5.5 5 6.4 5.7 7 6.8 7.6 5.7 8.5 5 9.7 5c2.1 0 3.6 2.2 2.8 4.4C11.5 12.2 7 15 7 15z" fill="#e0245e"/><path d="M17 19s-4.5-2.8-5.5-5.6C10.7 11.2 12.2 9 14.3 9c1.2 0 2.1.7 2.7 1.8.6-1.1 1.5-1.8 2.7-1.8 2.1 0 3.6 2.2 2.8 4.4C21.5 16.2 17 19 17 19z" fill="#e0245e"/>',
+  mustache: '<path d="M12 11c-2-2.5-6-3-8 0 1.5 0 2 .5 2.5 1.5C8 14.5 10.5 13.5 12 12.5c1.5 1 4 2 5.5 0 .5-1 1-1.5 2.5-1.5-2-3-6-2.5-8 0z" fill="#2a1b12"/>',
+};
+function faceFrame(lm, map) {
+  const P = (i) => map(lm[i]);
+  let a = P(33), b = P(263);
+  if (a.x > b.x) [a, b] = [b, a];
+  const eyeL = lm.length > 473 ? P(468) : P(159), eyeR = lm.length > 473 ? P(473) : P(386);
+  const [eL, eR] = eyeL.x < eyeR.x ? [eyeL, eyeR] : [eyeR, eyeL];
+  const d = Math.hypot(b.x - a.x, b.y - a.y);
+  const lipTop = P(13), lipBottom = P(14);
+  return {
+    d, angle: Math.atan2(b.y - a.y, b.x - a.x),
+    mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, eyeL: eL, eyeR: eR,
+    top: P(10), nose: P(4), lip: P(0), lowerLip: lipBottom,
+    cheekL: P(205), cheekR: P(425),
+    mouthOpen: Math.hypot(lipBottom.x - lipTop.x, lipBottom.y - lipTop.y) / d,
+  };
+}
+
 // ---------- in-app camera ----------
 export function openCamera(mode = 'both') {
   return new Promise(async (resolve) => {
-    let facing = 'user', stream = null, recorder = null, chunks = [], recStart = 0, timer = null;
+    let facing = 'user', stream = null, track = null, recorder = null, recStart = 0, recTimer = null, raf = 0;
     let current = mode === 'video' ? 'video' : 'photo';
-    const video = h('video', { class: 'cam-video', playsinline: true, autoplay: true }); video.muted = true;
+    let flash = false, timerSec = 0, grid = false, zoom = 1, hwZoom = null, landmarker = null, lensLoading = false;
+    const OPTIONS = [{ id: 'none', kind: 'none', label: 'Normal' },
+      ...Object.keys(LENSES).map(k => ({ id: k, kind: 'lens', label: LENSES[k].label })),
+      ...Object.keys(FILTERS).filter(k => k !== 'normal').map(k => ({ id: k, kind: 'color', label: FILTERS[k].label }))];
+    let active = OPTIONS[0];
+
+    const video = h('video', { playsinline: true, autoplay: true }); video.muted = true;
+    const canvas = h('canvas', { class: 'cam-canvas' });
+    const ctx = canvas.getContext('2d');
+    // Bake colour filters into the frames where the browser supports canvas filters (so videos keep them too)
+    const canBake = (() => { try { ctx.filter = 'blur(1px)'; const ok = ctx.filter === 'blur(1px)'; ctx.filter = 'none'; return ok; } catch { return false; } })();
+    const gridEl = h('div', { class: 'cam-grid', hidden: true }, h('i'), h('i'), h('i'), h('i'));
+    const flashEl = h('div', { class: 'cam-flash', hidden: true });
+    const countEl = h('div', { class: 'cam-count', hidden: true });
     const timeEl = h('span', { class: 'cam-time', hidden: true });
-    const shutter = h('button', { class: 'cam-shutter', 'aria-label': 'Capture' });
+    const lensNote = h('div', { class: 'cam-note', hidden: true });
+    const zoomLabel = h('span', { class: 'cam-zoom-label' }, '1.0x');
+    const zoomInput = h('input', { type: 'range', min: 1, max: 5, step: 0.1, value: 1, class: 'cam-zoom-range', 'aria-label': 'Zoom' });
+    const flashBtn = h('button', { class: 'cam-set', 'aria-label': 'Flash' });
+    const timerBtn = h('button', { class: 'cam-set', 'aria-label': 'Timer' });
+    const gridBtn = h('button', { class: 'cam-set', 'aria-label': 'Grid' });
     const modes = h('div', { class: 'cam-modes' });
+    const carousel = h('div', { class: 'cam-carousel' });
+    const shutter = h('button', { class: 'cam-shutter', 'aria-label': 'Capture' });
     const overlay = h('div', { class: 'cam' },
-      video, timeEl,
+      h('div', { class: 'cam-view' }, canvas, gridEl, countEl, lensNote),
+      flashEl, timeEl,
       h('div', { class: 'cam-top' },
-        h('button', { class: 'icon-btn light', 'aria-label': 'Close camera', onclick: () => done(null) }, icon('x', 28)),
-        h('button', { class: 'icon-btn light', 'aria-label': 'Switch camera', onclick: flip }, icon('flip', 28))),
-      h('div', { class: 'cam-bottom' }, modes, shutter));
+        h('button', { class: 'cam-set', 'aria-label': 'Close camera', onclick: () => done(null) }, icon('x', 26)),
+        h('span', { class: 'grow' }),
+        flashBtn, timerBtn, gridBtn,
+        h('button', { class: 'cam-set', 'aria-label': 'Switch camera', onclick: flip }, icon('flip', 24))),
+      h('div', { class: 'cam-zoom' },
+        h('button', { class: 'cam-zoom-btn', 'aria-label': 'Zoom in', onclick: () => setZoom(zoom + 0.5) }, icon('add', 18)),
+        zoomInput,
+        h('button', { class: 'cam-zoom-btn', 'aria-label': 'Zoom out', onclick: () => setZoom(zoom - 0.5) }, icon('minus', 18)),
+        zoomLabel),
+      h('div', { class: 'cam-bottom' },
+        h('div', { class: 'cam-carousel-wrap' }, carousel, shutter),
+        h('div', { class: 'cam-active-label' }),
+        modes));
     document.body.append(overlay);
+    const activeLabel = overlay.querySelector('.cam-active-label');
+
+    function drawSettings() {
+      flashBtn.replaceChildren(icon(flash ? 'flash' : 'flashOff', 24));
+      flashBtn.classList.toggle('on', flash);
+      timerBtn.replaceChildren(icon('timer', 24), timerSec ? h('span', { class: 'cam-badge' }, timerSec + 's') : '');
+      timerBtn.classList.toggle('on', !!timerSec);
+      gridBtn.replaceChildren(icon('grid', 22)); gridBtn.classList.toggle('on', grid);
+      gridEl.hidden = !grid;
+    }
+    flashBtn.onclick = () => { flash = !flash; applyTorch(); drawSettings(); };
+    timerBtn.onclick = () => { timerSec = timerSec === 0 ? 3 : timerSec === 3 ? 10 : 0; drawSettings(); };
+    gridBtn.onclick = () => { grid = !grid; drawSettings(); };
+    drawSettings();
+
     function drawModes() {
       const opts = mode === 'both' ? ['photo', 'video'] : [mode];
       modes.replaceChildren(...opts.map(m => h('button', { class: current === m ? 'on' : '', onclick: () => { if (!recorder) { current = m; drawModes(); } } }, m === 'photo' ? 'Photo' : 'Video')));
       shutter.classList.toggle('video', current === 'video');
     }
     drawModes();
+
+    // filter / lens carousel: the item under the shutter is active
+    OPTIONS.forEach((o, i) => {
+      let face;
+      if (o.kind === 'lens') face = h('span', { class: 'cam-opt-face', html: `<svg viewBox="0 0 24 24" width="30" height="30">${LENS_ICON[o.id]}</svg>` });
+      else { face = h('span', { class: 'cam-opt-face swatch' }); face.style.filter = o.kind === 'color' ? filterCss(o.id) : 'none'; }
+      carousel.append(h('button', { class: 'cam-opt', 'data-i': i, 'aria-label': o.label, onclick: (e) => {
+        if (active === o) return capture();
+        e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      } }, face));
+    });
+    let scrollT;
+    carousel.addEventListener('scroll', () => {
+      clearTimeout(scrollT);
+      scrollT = setTimeout(() => {
+        const r = carousel.getBoundingClientRect(), mid = r.left + r.width / 2;
+        let best = null, bd = 1e9;
+        carousel.querySelectorAll('.cam-opt').forEach(b => { const br = b.getBoundingClientRect(), dd = Math.abs(br.left + br.width / 2 - mid); if (dd < bd) { bd = dd; best = b; } });
+        if (best) setActive(OPTIONS[+best.dataset.i]);
+      }, 90);
+    }, { passive: true });
+    function setActive(o) {
+      if (active === o) return;
+      active = o;
+      carousel.querySelectorAll('.cam-opt').forEach(b => b.classList.toggle('on', OPTIONS[+b.dataset.i] === o));
+      activeLabel.textContent = o.id === 'none' ? '' : o.label;
+      canvas.style.filter = o.kind === 'color' && !canBake ? filterCss(o.id) : 'none';
+      if (o.kind === 'lens' && !landmarker && !lensLoading) {
+        lensLoading = true; lensNote.hidden = false; lensNote.textContent = 'Loading face tracking...';
+        loadLandmarker().then(l => { landmarker = l; lensNote.hidden = true; })
+          .catch(() => { lensNote.textContent = 'Face lenses could not load. Check your connection.'; })
+          .finally(() => { lensLoading = false; });
+      }
+    }
+    carousel.querySelector('.cam-opt').classList.add('on');
+
+    // zoom: hardware when the camera supports it, otherwise crop the frame
+    function setZoom(z) {
+      zoom = Math.min(+zoomInput.max, Math.max(1, Math.round(z * 10) / 10));
+      zoomInput.value = zoom; zoomLabel.textContent = zoom.toFixed(1) + 'x';
+      if (hwZoom) track.applyConstraints({ advanced: [{ zoom: Math.min(hwZoom.max, hwZoom.min * zoom) }] }).catch(() => {});
+    }
+    zoomInput.oninput = () => setZoom(+zoomInput.value);
+    const pinch = new Map(); let pinchStart = 0, zoomStart = 1;
+    const view = overlay.querySelector('.cam-view');
+    view.addEventListener('pointerdown', e => { pinch.set(e.pointerId, e); if (pinch.size === 2) { const [a, b] = [...pinch.values()]; pinchStart = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); zoomStart = zoom; } });
+    view.addEventListener('pointermove', e => { if (!pinch.has(e.pointerId)) return; pinch.set(e.pointerId, e); if (pinch.size === 2) { const [a, b] = [...pinch.values()]; setZoom(zoomStart * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / (pinchStart || 1)); } });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => view.addEventListener(t, e => pinch.delete(e.pointerId)));
+    view.addEventListener('wheel', e => { e.preventDefault(); setZoom(zoom + (e.deltaY < 0 ? 0.2 : -0.2)); }, { passive: false });
+
+    function applyTorch() {
+      const caps = track?.getCapabilities?.() || {};
+      if (caps.torch) track.applyConstraints({ advanced: [{ torch: flash && facing === 'environment' }] }).catch(() => {});
+    }
+
     async function start() {
+      cancelAnimationFrame(raf);
       stream?.getTracks().forEach(t => t.stop());
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: mode !== 'photo' });
-      } catch (e) {
+      } catch {
         try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing } }); }
         catch { toast('Camera not available. Allow camera access in your browser settings.', 'error'); return done(null); }
       }
+      track = stream.getVideoTracks()[0];
+      const caps = track.getCapabilities?.() || {};
+      hwZoom = caps.zoom && caps.zoom.max > caps.zoom.min ? caps.zoom : null;
+      zoomInput.max = hwZoom ? Math.min(10, Math.max(2, hwZoom.max / hwZoom.min)) : 5;
+      setZoom(1); applyTorch();
       video.srcObject = stream;
-      video.classList.toggle('mirror', facing === 'user');
+      await video.play().catch(() => {});
+      loop();
     }
     function flip() { if (recorder) return; facing = facing === 'user' ? 'environment' : 'user'; start(); }
+
+    // render loop: camera frame (+ digital zoom, mirror) and face lenses into the canvas
+    function loop() {
+      raf = requestAnimationFrame(loop);
+      const vw = video.videoWidth, vh = video.videoHeight;
+      if (!vw) return;
+      if (canvas.width !== vw || canvas.height !== vh) { canvas.width = vw; canvas.height = vh; }
+      const dz = hwZoom ? 1 : zoom, sw = vw / dz, sh = vh / dz, sx = (vw - sw) / 2, sy = (vh - sh) / 2;
+      const mirror = facing === 'user';
+      ctx.save();
+      if (mirror) { ctx.translate(vw, 0); ctx.scale(-1, 1); }
+      if (canBake && active.kind === 'color') ctx.filter = filterCss(active.id);
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, vw, vh);
+      ctx.restore();
+      if (active.kind === 'lens' && landmarker) {
+        let res;
+        try { res = landmarker.detectForVideo(video, performance.now()); } catch { return; }
+        const map = (p) => { let x = (p.x * vw - sx) / sw * vw; const y = (p.y * vh - sy) / sh * vh; if (mirror) x = vw - x; return { x, y }; };
+        for (const lm of res.faceLandmarks || []) LENSES[active.id].draw(ctx, faceFrame(lm, map));
+      }
+    }
+
     function done(file) {
-      clearInterval(timer);
+      cancelAnimationFrame(raf);
+      clearInterval(recTimer);
       try { recorder?.state === 'recording' && recorder.stop(); } catch {}
+      if (flash) { flash = false; applyTorch(); }
       stream?.getTracks().forEach(t => t.stop());
       overlay.remove();
+      // If the filter could not be baked in, hand it to the editor so it is applied there
+      if (file) file.cameraFilter = active.kind === 'color' && !canBake ? active.id : 'normal';
       resolve(file);
     }
-    shutter.onclick = async () => {
-      if (!stream) return;
+    async function countdown() {
+      for (let s = timerSec; s > 0; s--) {
+        countEl.hidden = false; countEl.textContent = s;
+        await new Promise(r => setTimeout(r, 1000));
+      }
+      countEl.hidden = true;
+    }
+    let busyCap = false;
+    async function capture() {
+      if (!stream || busyCap) return;
+      if (current === 'video' && recorder) return recorder.stop();
+      busyCap = true;
+      if (timerSec) await countdown();
       if (current === 'photo') {
-        const c = document.createElement('canvas');
-        c.width = video.videoWidth; c.height = video.videoHeight;
-        const ctx = c.getContext('2d');
-        if (facing === 'user') { ctx.translate(c.width, 0); ctx.scale(-1, 1); }
-        ctx.drawImage(video, 0, 0);
-        const blob = await canvasBlob(c, 'image/jpeg', 0.92);
+        if (flash && facing === 'user') { flashEl.hidden = false; await new Promise(r => setTimeout(r, 350)); }
+        const blob = await canvasBlob(canvas, 'image/jpeg', 0.92);
+        flashEl.hidden = true; busyCap = false;
         return done(new File([blob], 'camera.jpg', { type: 'image/jpeg' }));
       }
-      if (!recorder) {
-        if (!window.MediaRecorder) return toast('Video recording is not supported in this browser', 'error');
-        const type = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
-        recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-        chunks = [];
-        recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
-        recorder.onstop = () => {
-          const t = (recorder.mimeType || 'video/webm').split(';')[0];
-          done(new File([new Blob(chunks, { type: t })], 'camera.' + (t === 'video/mp4' ? 'mp4' : 'webm'), { type: t }));
-        };
-        recorder.start(250); recStart = Date.now();
-        shutter.classList.add('recording'); timeEl.hidden = false;
-        timer = setInterval(() => {
-          const s = Math.floor((Date.now() - recStart) / 1000);
-          timeEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-          if (s >= 60) recorder.stop();
-        }, 250);
-      } else recorder.stop();
-    };
+      if (!window.MediaRecorder) { busyCap = false; return toast('Video recording is not supported in this browser', 'error'); }
+      const out = canvas.captureStream(30);
+      stream.getAudioTracks().forEach(t => out.addTrack(t));
+      const type = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+      recorder = new MediaRecorder(out, type ? { mimeType: type, videoBitsPerSecond: 5_000_000 } : undefined);
+      const chunks = [];
+      recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
+      recorder.onstop = () => {
+        const t = (recorder.mimeType || 'video/webm').split(';')[0];
+        done(new File([new Blob(chunks, { type: t })], 'camera.' + (t === 'video/mp4' ? 'mp4' : 'webm'), { type: t }));
+      };
+      recorder.start(250); recStart = Date.now();
+      shutter.classList.add('recording'); timeEl.hidden = false; busyCap = false;
+      recTimer = setInterval(() => {
+        const s = Math.floor((Date.now() - recStart) / 1000);
+        timeEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+        if (s >= 60) recorder.stop();
+      }, 250);
+    }
+    shutter.onclick = capture;
     start();
   });
 }
 
 // ---------- post / reel editor ----------
 function postEditor(screen, cleanups, kind, files, back) {
-  const items = files.slice(0, 10).map(f => ({ file: f, type: kindOf(f), filter: 'normal', url: URL.createObjectURL(f) }));
+  const items = files.slice(0, 10).map(f => ({ file: f, type: kindOf(f), filter: f.cameraFilter || 'normal', url: URL.createObjectURL(f) }));
   cleanups.push(() => items.forEach(i => URL.revokeObjectURL(i.url)));
   let cur = 0;
   const stage = h('div', { class: 'pe-stage' });
@@ -381,13 +717,14 @@ function storyEditor(screen, cleanups, file, back) {
   const baseUrl = URL.createObjectURL(file);
   const extraUrls = [];
   cleanups.push(() => { URL.revokeObjectURL(baseUrl); extraUrls.forEach(u => URL.revokeObjectURL(u)); });
-  let filter = 'normal', items = [], strokes = [], selected = null, music = null, drawing = false;
+  let filter = file.cameraFilter || 'normal', items = [], strokes = [], selected = null, music = null, drawing = false;
   let pen = { color: '#ffffff', width: 0.012 };
 
   const base = baseType === 'video'
     ? h('video', { class: 'se-base', src: baseUrl, playsinline: true, autoplay: true, loop: true })
     : h('img', { class: 'se-base', src: baseUrl, alt: '' });
   if (baseType === 'video') base.muted = true;
+  base.style.filter = filterCss(filter);
   const drawCanvas = h('canvas', { class: 'se-draw' });
   const layer = h('div', { class: 'se-layer' });
   const stage = h('div', { class: 'se-stage' }, base, drawCanvas, layer);
@@ -431,7 +768,7 @@ function storyEditor(screen, cleanups, file, back) {
   Object.entries(FILTERS).forEach(([k, f]) => {
     const thumb = baseType === 'image' ? h('img', { src: baseUrl, alt: '' }) : h('video', { src: baseUrl + '#t=0.1', muted: true, preload: 'metadata' });
     thumb.style.filter = filterCss(k);
-    filterRow.append(h('button', { class: 'se-filter' + (k === 'normal' ? ' on' : ''), 'data-k': k, onclick: () => {
+    filterRow.append(h('button', { class: 'se-filter' + (k === filter ? ' on' : ''), 'data-k': k, onclick: () => {
       filter = k; base.style.filter = filterCss(k);
       filterRow.querySelectorAll('.se-filter').forEach(b => b.classList.toggle('on', b.dataset.k === k));
     } }, thumb, h('span', {}, f.label)));
