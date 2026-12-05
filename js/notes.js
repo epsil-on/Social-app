@@ -25,7 +25,7 @@ function bubbleLabel(n) {
 export async function loadNotes(row) {
   const { data: fl } = await sb.from('follows').select('following_id').eq('follower_id', state.me.id).eq('status', 'accepted');
   const ids = [state.me.id, ...(fl || []).map(f => f.following_id)];
-  const { data, error } = await sb.from('notes').select('*,profiles(id,username,avatar_path)').in('author_id', ids)
+  const { data, error } = await sb.from('notes').select('*,profiles!notes_author_id_fkey(id,username,avatar_path)').in('author_id', ids)
     .gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false });
   if (error) return fail(error);
   await signUrls(data.map(n => n.profiles.avatar_path).concat(state.me.avatar_path));
@@ -101,7 +101,7 @@ export async function openMyNote(n, onChange) {
         m.close(); toast('Note deleted'); onChange?.();
       } }, 'Delete'),
       h('button', { class: 'btn primary grow', onclick: () => { m.close(); go('#/create/note'); } }, 'New note'))));
-  const { data, error } = await sb.from('note_reactions').select('emoji, created_at, profiles(id,username,full_name,avatar_path)')
+  const { data, error } = await sb.from('note_reactions').select('emoji, created_at, profiles!note_reactions_user_id_fkey(id,username,full_name,avatar_path)')
     .eq('note_id', n.id).order('created_at', { ascending: false });
   if (error) return fail(error);
   await signUrls(data.map(r => r.profiles.avatar_path));
