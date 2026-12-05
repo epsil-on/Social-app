@@ -532,8 +532,8 @@ function storyEditor(screen, cleanups, file, back) {
     drawCanvas.width = Math.round(r.width * dpr); drawCanvas.height = Math.round(r.height * dpr);
     paintStrokes(drawCanvas.getContext('2d'), drawCanvas.width, drawCanvas.height);
   }
-  function paintStrokes(ctx, W, H) {
-    ctx.clearRect(0, 0, W, H);
+  function paintStrokes(ctx, W, H, clear = true) {
+    if (clear) ctx.clearRect(0, 0, W, H);
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     for (const s of strokes) {
       ctx.strokeStyle = s.color; ctx.lineWidth = s.width * W;
@@ -576,7 +576,7 @@ function storyEditor(screen, cleanups, file, back) {
 
   // --- render overlays at 1080x1920 ---
   async function renderOverlay(ctx, W, H) {
-    paintStrokes(ctx, W, H);
+    paintStrokes(ctx, W, H, false); // never clear: the photo may already be on this canvas
     const domW = stage.clientWidth, f = W / domW;
     await document.fonts.load('700 40px "Dancing Script"').catch(() => {});
     for (const it of items) {
