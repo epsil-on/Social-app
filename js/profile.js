@@ -3,6 +3,7 @@ import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy,
   avatar, signUrls, mediaUrl, uploadFile, searchUsers, userRow } from './core.js';
 import { setPinDialog } from './dm.js';
 import { openStories } from './feed.js';
+import { openCreateMenu, manageCloseFriends, startCreate } from './create.js';
 import { refreshBadges, applyMe } from './app.js';
 
 // ---------- grid ----------
@@ -96,7 +97,7 @@ export async function viewProfile(root, cleanups, username) {
   if (isMe) {
     actions = h('div', { class: 'profile-actions' },
       h('a', { class: 'btn ghost grow', href: '#/edit' }, 'Edit profile'),
-      h('button', { class: 'btn ghost square', 'aria-label': 'Create', onclick: createMenu }, icon('add', 22)));
+      h('button', { class: 'btn ghost square', 'aria-label': 'Create', onclick: openCreateMenu }, icon('add', 22)));
   } else {
     const followBtn = h('button', { class: 'btn grow' });
     const f = s.i_follow;
@@ -163,13 +164,6 @@ export async function viewProfile(root, cleanups, username) {
   }
   loadHighlights();
 
-  function createMenu() {
-    sheet('Create', [
-      { label: 'Post', run: () => go('#/create/post') },
-      { label: 'Reel', run: () => go('#/create/reel') },
-      { label: 'Story', run: () => go('#/create/story') },
-    ]);
-  }
 
   async function highlightEditor(existing) {
     const title = h('input', { class: 'input', maxlength: 30, placeholder: 'Highlight name' });
@@ -187,7 +181,7 @@ export async function viewProfile(root, cleanups, username) {
     if (!stories.length) {
       grid.className = 'col gap';
       grid.replaceChildren(h('p', { class: 'muted center' }, 'You have no stories yet. Add a story first, then save it to a highlight.'),
-        h('button', { class: 'btn ghost block', onclick: () => { m.close(); go('#/create/story'); } }, 'Add a story'));
+        h('button', { class: 'btn ghost block', onclick: () => { m.close(); startCreate('story'); } }, 'Add a story'));
       save.disabled = true;
       return;
     }
@@ -492,6 +486,7 @@ export async function viewSettings(root) {
     h('div', { class: 'group' },
       toggle('Private account', 'Only approved followers see your posts, reels, stories and notes.', 'is_private'),
       toggle('Ghost mode', 'Watch stories without appearing in viewer lists, and read messages without sending "Seen".', 'ghost_mode'),
+      link('Close friends', () => manageCloseFriends()),
       link('Locked chats PIN', () => setPinDialog(false)),
       h('p', { class: 'muted small pad-x' }, 'To open locked chats, long-press the app name at the top, or the Messages title.')),
     h('h3', { class: 'section-title' }, 'Notifications'),

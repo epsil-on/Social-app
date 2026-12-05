@@ -738,3 +738,41 @@ grant update (location, website, music_path, music_title, music_artist) on publi
 alter table public.user_private add column gender text check (gender in ('male','female'));
 grant select (gender) on public.user_private to authenticated;
 grant update (gender) on public.user_private to authenticated;
+
+-- =========================================================
+-- CLOSE FRIENDS + STORY LAYERS (overlay, filter, music, audience)
+-- =========================================================
+create table public.close_friends (
+  owner_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  friend_id uuid not null references public.profiles on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (owner_id, friend_id),
+  check (owner_id <> friend_id)
+);
+alter table public.close_friends enable row level security;
+create policy "own close friends list" on public.close_friends for select to authenticated using (owner_id = auth.uid());
+create policy "add to own list" on public.close_friends for insert to authenticated with check (owner_id = auth.uid());
+create policy "remove from own list" on public.close_friends for delete to authenticated using (owner_id = auth.uid());
+create or replace function public.is_close_friend(p_owner uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from close_friends where owner_id = p_owner and friend_id = auth.uid());
+$$;
+revoke execute on function public.is_close_friend(uuid) from public, anon;
+grant execute on function public.is_close_friend(uuid) to authenticated;
+alter table public.stories
+  add column audience text not null default 'all' check (audience in ('all','close_friends')),
+  add column overlay_path text,
+  add column filter text check (filter in ('normal','vivid','warm','cool','mono','noir','fade','vintage')),
+  add column music_path text,
+  add column music_title text check (char_length(music_title) <= 80),
+  add constraint stories_own_files check (
+    media_path like author_id::text || '/%'
+    and (overlay_path is null or overlay_path like author_id::text || '/%')
+    and (music_path is null or music_path like author_id::text || '/%'));
+drop policy "active stories visible" on public.stories;
+create policy "active stories visible" on public.stories for select to authenticated
+  using (author_id = auth.uid()
+     or (expires_at > now() and public.can_view(author_id)
+         and (audience = 'all' or public.is_close_friend(author_id))));
+-- story_tray now also returns has_close; highlight_stories / profile_highlights respect audience
+-- (see migration close_friends_and_story_layers for the full function bodies)

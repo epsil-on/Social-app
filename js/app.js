@@ -1,6 +1,7 @@
 // App shell: auth, routing, navigation, badges, realtime alerts.
 import { sb, state, h, icon, go, toast, fail, modal, busy, debounce, longPress, avatar, APP_NAME } from './core.js';
-import { viewFeed, viewPost, viewReels, viewCreate } from './feed.js';
+import { viewFeed, viewPost, viewReels, viewNote } from './feed.js';
+import { viewCreateMedia, openCreateMenu } from './create.js';
 import { viewInbox, viewChat, unlockLocked } from './dm.js';
 import { viewProfile, viewEdit, viewSearch, viewNotifications, viewSettings, viewPeriod } from './profile.js';
 
@@ -81,7 +82,7 @@ function buildShell() {
   const nav = h('nav', { class: 'bottom-nav' },
     h('a', { href: '#/', 'data-r': 'home', 'aria-label': 'Home' }, icon('home', 26)),
     h('a', { href: '#/reels', 'data-r': 'reels', 'aria-label': 'Reels' }, icon('reels', 26)),
-    h('a', { href: '#/create', 'data-r': 'create', 'aria-label': 'Create' }, icon('plus', 26)),
+    h('button', { 'data-r': 'create', 'aria-label': 'Create', onclick: openCreateMenu }, icon('plus', 26)),
     h('a', { href: '#/inbox', 'data-r': 'inbox', class: 'rel', 'aria-label': 'Messages' }, icon('send', 25), dmBadge),
     h('a', { href: '#/u/' + state.me.username, 'data-r': 'me', 'aria-label': 'Profile' }, navAv));
   const main = h('main', { class: 'main' });
@@ -136,7 +137,8 @@ function startGlobalRealtime() {
 const routes = [
   [/^#?\/?$/, viewFeed, 'home'],
   [/^#\/reels$/, viewReels, 'reels'],
-  [/^#\/create(?:\/(post|story|reel|note))?$/, viewCreate, 'create'],
+  [/^#\/create\/note$/, viewNote, 'inbox'],
+  [/^#\/create(?:\/(post|story|reel))?$/, viewCreateMedia, 'create'],
   [/^#\/inbox$/, (r, c) => viewInbox(r, c, false), 'inbox'],
   [/^#\/locked$/, (r, c) => viewInbox(r, c, true), 'inbox'],
   [/^#\/c\/([0-9a-f-]{36})$/, viewChat, 'inbox'],
@@ -160,7 +162,7 @@ async function render() {
   for (const [re, fn, k] of routes) { match = hash.match(re); if (match) { view = fn; key = k; break; } }
   if (!view) { go('#/'); return; }
   if (hash.startsWith('#/u/') && match[1].toLowerCase() === state.me.username) key = 'me';
-  shell.nav.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.r === key));
+  shell.nav.querySelectorAll('[data-r]').forEach(a => a.classList.toggle('on', a.dataset.r === key));
   const main = h('div', { class: 'view' });
   shell.main.replaceChildren(main);
   shell.main.scrollTop = 0;

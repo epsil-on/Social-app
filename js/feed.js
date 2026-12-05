@@ -1,6 +1,7 @@
 // Feed, posts, comments, reels, stories, create (post / story / reel / note).
+import { filterCss, startCreate } from './create.js';
 import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy, timeAgo, plural,
-  avatar, mediaEl, mediaUrl, signUrls, uploadFile, kindOf, videoObserver, createRecorder, searchUsers, userRow } from './core.js';
+  avatar, mediaEl, mediaUrl, signUrls, uploadFile, videoObserver, createRecorder, searchUsers, userRow } from './core.js';
 
 // ---------- pagination ----------
 export function paginate(list, scope, { user = null, render = postCard, pageSize = 10, onEmpty, cleanups } = {}) {
@@ -229,7 +230,7 @@ export async function viewReels(root, cleanups) {
   root.append(h('div', { class: 'reels-top' }, h('strong', {}, 'Reels')), list);
   const more = paginate(list, 'reels', { cleanups, pageSize: 6, render: reelCard, onEmpty: () =>
     list.append(h('div', { class: 'reel empty' }, h('p', {}, 'No reels yet. Create the first one.'),
-      h('a', { class: 'btn primary', href: '#/create/reel' }, 'Create a reel'))) });
+      h('button', { class: 'btn primary', onclick: () => startCreate('reel') }, 'Create a reel'))) });
   more();
 }
 
@@ -274,9 +275,9 @@ export async function loadTray(tray) {
     h('div', { class: 'tray-av' }, avatar(state.me.avatar_path, 62, mineActive ? 'ring seen' : ''),
       h('span', { class: 'tray-add' }, icon('plus', 16))),
     h('span', { class: 'small' }, 'Your story'));
-  mineEl.onclick = () => mineActive ? openStories(order, 0, () => loadTray(tray)) : go('#/create/story');
+  mineEl.onclick = () => mineActive ? openStories(order, 0, () => loadTray(tray)) : startCreate('story');
   tray.replaceChildren(mineEl, ...others.map(d => {
-    const el = h('button', { class: 'tray-item' }, avatar(d.avatar_path, 62, 'ring ' + (d.has_unseen ? 'new' : 'seen')),
+    const el = h('button', { class: 'tray-item' }, avatar(d.avatar_path, 62, 'ring ' + (d.has_unseen ? (d.has_close ? 'close' : 'new') : 'seen')),
       h('span', { class: 'small ellipsis' }, d.username));
     el.onclick = () => openStories(order, order.indexOf(d), () => loadTray(tray));
     return el;
@@ -284,7 +285,9 @@ export async function loadTray(tray) {
 }
 
 export async function openStories(authors, startIdx, onClose) {
-  let ai = startIdx, si = 0, stories = [], timer = null, paused = false, startedAt = 0, elapsed = 0, duration = 5000;
+  let ai = startIdx, si = 0, stories = [], timer = null, paused = false, startedAt = 0, elapsed = 0, duration = 5000, musicEl = null;
+  const headTag = h('div', { class: 'story-tags' });
+  const stopMusic = () => { if (musicEl) { musicEl.pause(); musicEl.src = ''; musicEl = null; } };
   const bars = h('div', { class: 'story-bars' });
   const stage = h('div', { class: 'story-stage' });
   const headAv = h('div');
@@ -293,7 +296,7 @@ export async function openStories(authors, startIdx, onClose) {
   const footer = h('div', { class: 'story-foot' });
   const overlay = h('div', { class: 'story-overlay' },
     bars,
-    h('div', { class: 'story-head' }, headAv, headName, headTime, h('span', { class: 'grow' }),
+    h('div', { class: 'story-head' }, headAv, h('div', { class: 'col min0' }, h('div', { class: 'row gap-s' }, headName, headTime), headTag), h('span', { class: 'grow' }),
       h('button', { class: 'icon-btn light', 'aria-label': 'Close', onclick: close }, icon('x', 26))),
     stage, footer);
   document.body.append(overlay);
@@ -307,23 +310,23 @@ export async function openStories(authors, startIdx, onClose) {
   stage.addEventListener('pointerdown', () => pause(true));
   stage.addEventListener('pointerup', () => pause(false));
 
-  function close() { clearTimeout(timer); overlay.remove(); onClose && onClose(); }
+  function close() { clearTimeout(timer); stopMusic(); overlay.remove(); onClose && onClose(); }
   function pause(on) {
     const v = stage.querySelector('video');
-    if (on && !paused) { paused = true; clearTimeout(timer); elapsed += Date.now() - startedAt; v?.pause(); bars.classList.add('paused'); }
-    else if (!on && paused) { paused = false; startedAt = Date.now(); v?.play().catch(() => {}); bars.classList.remove('paused'); schedule(duration - elapsed); }
+    if (on && !paused) { paused = true; clearTimeout(timer); elapsed += Date.now() - startedAt; v?.pause(); musicEl?.pause(); bars.classList.add('paused'); }
+    else if (!on && paused) { paused = false; startedAt = Date.now(); v?.play().catch(() => {}); musicEl?.play().catch(() => {}); bars.classList.remove('paused'); schedule(duration - elapsed); }
   }
   function schedule(ms) { clearTimeout(timer); timer = setTimeout(next, Math.max(50, ms)); }
   async function loadAuthor() {
     const a = authors[ai];
     const { data, error } = a.highlight
       ? await sb.rpc('highlight_stories', { p_highlight: a.highlight.id })
-      : await sb.from('stories').select('id,author_id,media_path,media_type,created_at')
+      : await sb.from('stories').select('id,author_id,media_path,media_type,created_at,overlay_path,filter,music_path,music_title,audience')
           .eq('author_id', a.author_id).gt('expires_at', new Date().toISOString()).order('created_at');
     if (error) { fail(error); return close(); }
     stories = data;
     if (!stories.length) return nextAuthor();
-    await signUrls(stories.map(s => s.media_path));
+    await signUrls(stories.flatMap(s => [s.media_path, s.overlay_path, s.music_path]));
     headAv.replaceChildren(avatar(a.avatar_path, 32));
     headName.textContent = a.highlight ? a.highlight.title : a.username;
     bars.replaceChildren(...stories.map(() => h('div', { class: 'bar' }, h('i'))));
@@ -334,16 +337,31 @@ export async function openStories(authors, startIdx, onClose) {
     elapsed = 0; paused = false;
     headTime.textContent = timeAgo(s.created_at);
     [...bars.children].forEach((b, i) => { b.className = 'bar' + (i < si ? ' done' : i === si ? ' active' : ''); });
+    stopMusic();
     const url = await mediaUrl(s.media_path);
+    const layered = !!(s.overlay_path || s.filter);
     let el;
     if (s.media_type === 'video') {
       el = h('video', { src: url, playsinline: true, autoplay: true });
+      el.style.filter = filterCss(s.filter);
+      if (s.music_path) el.muted = true;
       el.onloadedmetadata = () => { duration = Math.min(60000, (el.duration || 15) * 1000); setBarDuration(); startedAt = Date.now(); schedule(duration); };
       el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });
     } else {
       el = h('img', { src: url, alt: '' });
-      duration = 5000; setBarDuration(); startedAt = Date.now(); schedule(duration);
+      duration = s.music_path ? 15000 : 5000; setBarDuration(); startedAt = Date.now(); schedule(duration);
     }
+    if (layered) {
+      el = h('div', { class: 'story-frame' }, el, s.overlay_path ? h('img', { class: 'story-overlay-img', src: await mediaUrl(s.overlay_path), alt: '' }) : null);
+    }
+    if (s.music_path) {
+      musicEl = new Audio(await mediaUrl(s.music_path));
+      musicEl.loop = true;
+      musicEl.play().catch(() => {});
+    }
+    headTag.replaceChildren(
+      s.audience === 'close_friends' ? h('span', { class: 'cf-tag' }, icon('star', 11), 'Close friends') : null,
+      s.music_path ? h('span', { class: 'music-tag' }, icon('music', 12), h('span', { class: 'ellipsis' }, s.music_title || 'Music')) : null);
     stage.replaceChildren(el);
     renderFooter(s);
     if (!authors[ai].highlight && s.author_id !== state.me.id && !state.me.ghost_mode) {
@@ -373,7 +391,7 @@ export async function openStories(authors, startIdx, onClose) {
           if (!await confirmDialog('Delete this story?', 'Delete')) return pause(false);
           const { error } = await sb.from('stories').delete().eq('id', s.id);
           if (error) return fail(error);
-          sb.storage.from('media').remove([s.media_path]);
+          sb.storage.from('media').remove([s.media_path, s.overlay_path, s.music_path].filter(Boolean));
           stories.splice(si, 1);
           if (!stories.length) return close();
           si = Math.min(si, stories.length - 1);
@@ -412,57 +430,13 @@ export async function openStories(authors, startIdx, onClose) {
 }
 
 // ---------- create ----------
-export async function viewCreate(root, cleanups, mode = 'post') {
-  const modes = [['post', 'Post'], ['story', 'Story'], ['reel', 'Reel'], ['note', 'Note']];
-  root.append(h('div', { class: 'seg' }, modes.map(([k, label]) =>
-    h('a', { href: '#/create/' + k, class: k === mode ? 'on' : '' }, label))));
+export async function viewNote(root, cleanups) {
+  root.append(h('header', { class: 'page-head' },
+    h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/inbox') }, icon('back', 26)),
+    h('strong', {}, 'New note')));
   const body = h('div', { class: 'pad' });
   root.append(body);
-  if (mode === 'note') return createNote(body, cleanups);
-
-  const multi = mode === 'post';
-  const accept = mode === 'reel' ? 'video/*' : 'image/*,video/*';
-  let files = [];
-  const previews = h('div', { class: 'previews' });
-  const picker = h('input', { type: 'file', accept, multiple: multi, class: 'hidden' });
-  const pick = h('button', { class: 'drop', onclick: () => picker.click() }, icon(mode === 'reel' ? 'reels' : 'image', 36),
-    h('strong', {}, mode === 'reel' ? 'Choose a video' : multi ? 'Choose photos or videos (up to 10)' : 'Choose a photo or video'),
-    h('span', { class: 'muted small' }, 'Max 50 MB per file'));
-  const caption = mode === 'story' ? null : h('textarea', { class: 'input', rows: 3, maxlength: 2200, placeholder: 'Write a caption...' });
-  const shareBtn = h('button', { class: 'btn primary block', disabled: true }, mode === 'story' ? 'Share to your story' : 'Share');
-  body.append(pick, picker, previews, caption, shareBtn);
-
-  picker.onchange = () => {
-    const chosen = [...picker.files].filter(f => mode === 'reel' ? kindOf(f) === 'video' : ['image', 'video'].includes(kindOf(f)));
-    if (chosen.length !== picker.files.length) toast('Some files were skipped (unsupported type)', 'error');
-    files = multi ? [...files, ...chosen].slice(0, 10) : chosen.slice(0, 1);
-    renderPreviews();
-  };
-  function renderPreviews() {
-    previews.replaceChildren(...files.map((f, i) => {
-      const u = URL.createObjectURL(f);
-      cleanups.push(() => URL.revokeObjectURL(u));
-      const el = kindOf(f) === 'video' ? h('video', { src: u, muted: true, playsinline: true, loop: true, autoplay: true }) : h('img', { src: u, alt: '' });
-      return h('div', { class: 'preview' }, el, h('button', { class: 'icon-btn light remove', 'aria-label': 'Remove', onclick: () => { files.splice(i, 1); renderPreviews(); } }, icon('x', 16)));
-    }));
-    shareBtn.disabled = !files.length;
-  }
-  shareBtn.onclick = async () => {
-    try {
-      const media = [];
-      for (let i = 0; i < files.length; i++) {
-        busy(shareBtn, true, `Uploading ${i + 1} of ${files.length}...`);
-        media.push({ path: await uploadFile(files[i]), type: kindOf(files[i]) });
-      }
-      busy(shareBtn, true, 'Publishing...');
-      let error;
-      if (mode === 'story') ({ error } = await sb.from('stories').insert({ media_path: media[0].path, media_type: media[0].type }));
-      else ({ error } = await sb.from('posts').insert({ kind: mode, caption: caption.value.trim(), media }));
-      if (error) { await sb.storage.from('media').remove(media.map(m => m.path)); throw error; }
-      toast(mode === 'story' ? 'Added to your story' : mode === 'reel' ? 'Reel shared' : 'Post shared');
-      go(mode === 'reel' ? '#/reels' : '#/');
-    } catch (e) { busy(shareBtn, false); fail(e); }
-  };
+  return createNote(body, cleanups);
 }
 
 async function createNote(body, cleanups) {
