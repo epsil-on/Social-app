@@ -1,6 +1,6 @@
 // Notes: composer, inbox row, viewers, emoji reactions, replies.
 import { sb, state, h, icon, go, toast, fail, modal, confirmDialog, busy, timeAgo, avatar, mediaEl, mediaUrl,
-  signUrls, uploadFile, createRecorder, userRow } from './core.js';
+  signUrls, uploadFile, createRecorder } from './core.js';
 import { openCamera, filteredPhoto, manageCloseFriends } from './create.js';
 
 export const REACTIONS = ['❤️', '😂', '😮', '😢', '😍', '🔥', '👏', '😡'];
@@ -87,15 +87,44 @@ export async function loadNotes(row) {
       avatar(n.profiles.avatar_path, 60), h('span', { class: 'small ellipsis' }, n.profiles.username))));
 }
 
+// ---------- note viewer sheet ----------
+function noteSheet(n, { cf, children }) {
+  const close = () => { wrap.classList.add('closing'); setTimeout(() => wrap.remove(), 180); document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('hashchange', close, { once: true });
+  const sheet = h('div', { class: 'nv-sheet' + (cf ? ' cf' : '') },
+    h('button', { class: 'nv-close', 'aria-label': 'Close', onclick: close }, icon('x', 20)),
+    ...children(close));
+  const wrap = h('div', { class: 'nv-wrap', onclick: (e) => { if (e.target === wrap) close(); } }, sheet);
+  document.body.append(wrap);
+  return { close, wrap };
+}
+function noteStage(n, profile) {
+  const label = n.body ? n.body
+    : n.audio_path ? (n.audio_title || 'Audio') : n.location_name ? n.location_name : 'Photo';
+  const cloudIcon = n.body ? null : icon(n.audio_path ? (n.audio_title === 'Voice note' ? 'mic' : 'music') : n.location_name ? 'pin' : 'camera', 16);
+  return h('div', { class: 'nv-stage' },
+    h('div', { class: 'thought nv-cloud' + (n.audience === 'close_friends' ? ' cf' : '') },
+      h('p', { class: 'nv-cloud-text' + (n.body && n.body.length > 34 ? ' long' : '') }, cloudIcon, label),
+      h('i', { class: 'dot1' }), h('i', { class: 'dot2' })),
+    h('div', { class: 'nv-avatar' + (n.audience === 'close_friends' ? ' cf' : '') }, avatar(profile.avatar_path, 92)),
+    n.image_path ? h('div', { class: 'nv-polaroid' }, mediaEl({ path: n.image_path, type: 'image' }, { cls: 'nv-photo' })) : null,
+    n.audio_path ? h('div', { class: 'nv-audio' }, h('span', { class: 'nv-audio-title' }, icon(n.audio_title === 'Voice note' ? 'mic' : 'music', 14), n.audio_title || 'Audio'),
+      notePlayer(n.audio_path, { isPath: true })) : null,
+    n.location_name ? h('span', { class: 'nv-loc' }, icon('pin', 14), n.location_name) : null);
+}
+
 // ---------- someone else's note: react + reply ----------
 export async function openNote(n) {
-  const bar = h('div', { class: 'react-bar' });
+  const bar = h('div', { class: 'nv-reacts' });
   let mine = null;
   const drawBar = () => bar.replaceChildren(...REACTIONS.map(e => h('button', {
     class: 'react' + (mine === e ? ' on' : ''), 'aria-label': 'React ' + e,
     onclick: async () => {
       const prev = mine;
       mine = prev === e ? null : e; drawBar();
+      if (mine) { const b = bar.querySelector('.react.on'); b?.classList.add('pop'); }
       const q = mine === null ? sb.from('note_reactions').delete().eq('note_id', n.id).eq('user_id', state.me.id)
         : prev ? sb.from('note_reactions').update({ emoji: e }).eq('note_id', n.id).eq('user_id', state.me.id)
         : sb.from('note_reactions').insert({ note_id: n.id, emoji: e });
@@ -107,53 +136,58 @@ export async function openNote(n) {
   sb.from('note_reactions').select('emoji').eq('note_id', n.id).eq('user_id', state.me.id).maybeSingle()
     .then(({ data }) => { mine = data?.emoji || null; drawBar(); });
 
-  const input = h('input', { class: 'input grow', placeholder: 'Reply to ' + n.profiles.username + '...', maxlength: 500 });
-  const send = h('button', { class: 'btn primary', type: 'submit' }, 'Send');
-  const form = h('form', { class: 'row gap-s' }, input, send);
-  const m = modal('', h('div', { class: 'note-view' },
-    h('div', { class: 'note-view-head' }, avatar(n.profiles.avatar_path, 44),
-      h('div', { class: 'grow' }, h('a', { href: '#/u/' + n.profiles.username, class: 'strong', onclick: () => m.close() }, n.profiles.username),
-        h('div', { class: 'muted small' }, timeAgo(n.created_at) + ' ago')),
+  const input = h('input', { class: 'nv-input', placeholder: 'Reply to ' + n.profiles.username + '...', maxlength: 500 });
+  const send = h('button', { class: 'nv-send', type: 'submit', 'aria-label': 'Send reply' }, icon('send', 18));
+  const form = h('form', { class: 'nv-reply' }, input, send);
+  const s = noteSheet(n, { cf: n.audience === 'close_friends', children: (close) => [
+    h('div', { class: 'nv-head' },
+      h('a', { href: '#/u/' + n.profiles.username, class: 'strong', onclick: close }, n.profiles.username),
+      h('span', { class: 'muted small' }, timeAgo(n.created_at)),
       n.audience === 'close_friends' ? h('span', { class: 'cf-tag' }, icon('star', 11), 'Close friends') : null),
-    h('div', { class: 'note-card' }, noteContent(n)),
-    bar, form));
+    noteStage(n, n.profiles),
+    h('div', { class: 'nv-actions' }, bar, form)] });
   form.onsubmit = async (e) => {
     e.preventDefault();
     const text = input.value.trim(); if (!text) return;
-    busy(send, true, '...');
+    send.disabled = true;
     const { data: conv, error } = await sb.rpc('start_direct', { p_other: n.author_id });
-    if (error) { busy(send, false); return fail(error); }
+    if (error) { send.disabled = false; return fail(error); }
     const quoted = n.body ? `"${n.body}"` : n.audio_title ? `"${n.audio_title}"` : n.location_name ? `"${n.location_name}"` : 'your note';
     const { error: e2 } = await sb.from('messages').insert({ conversation_id: conv, body: `Replied to ${quoted}: ${text}` });
-    busy(send, false);
+    send.disabled = false;
     if (e2) return fail(e2);
-    m.close(); toast('Reply sent');
+    s.close(); toast('Reply sent');
   };
 }
 
 // ---------- my note: who reacted, delete, replace ----------
 export async function openMyNote(n, onChange) {
-  const list = h('div', { class: 'list' }, h('div', { class: 'spinner' }));
-  const m = modal('Your note', h('div', { class: 'note-view' },
-    h('div', { class: 'note-card' }, noteContent(n)),
-    h('div', { class: 'muted small center' }, (n.audience === 'close_friends' ? 'Close friends · ' : '') +
-      'Expires in ' + Math.max(1, Math.round((new Date(n.expires_at) - Date.now()) / 3600000)) + 'h'),
-    h('h4', {}, 'Reactions'), list,
-    h('div', { class: 'row gap' },
-      h('button', { class: 'btn ghost grow danger-text', onclick: async () => {
-        if (!await confirmDialog('Delete your note?', 'Delete')) return;
-        const { error } = await sb.from('notes').delete().eq('id', n.id);
-        if (error) return fail(error);
-        sb.storage.from('media').remove([n.image_path, n.audio_path].filter(Boolean));
-        m.close(); toast('Note deleted'); onChange?.();
-      } }, 'Delete'),
-      h('button', { class: 'btn primary grow', onclick: () => { m.close(); go('#/create/note'); } }, 'New note'))));
+  const people = h('div', { class: 'nv-reactors' }, h('div', { class: 'spinner' }));
+  const hours = Math.max(1, Math.round((new Date(n.expires_at) - Date.now()) / 3600000));
+  noteSheet(n, { cf: n.audience === 'close_friends', children: (close) => [
+    h('div', { class: 'nv-head' }, h('strong', {}, 'Your note'),
+      h('span', { class: 'muted small' }, `${timeAgo(n.created_at)} · ${hours}h left`),
+      n.audience === 'close_friends' ? h('span', { class: 'cf-tag' }, icon('star', 11), 'Close friends') : null),
+    noteStage(n, state.me),
+    h('div', { class: 'nv-actions' },
+      h('div', { class: 'nv-section-title' }, 'Reactions'), people,
+      h('div', { class: 'nv-buttons' },
+        h('button', { class: 'btn ghost grow danger-text', onclick: async () => {
+          if (!await confirmDialog('Delete your note?', 'Delete')) return;
+          const { error } = await sb.from('notes').delete().eq('id', n.id);
+          if (error) return fail(error);
+          sb.storage.from('media').remove([n.image_path, n.audio_path].filter(Boolean));
+          close(); toast('Note deleted'); onChange?.();
+        } }, 'Delete'),
+        h('button', { class: 'btn primary grow', onclick: () => { close(); go('#/create/note'); } }, 'New note')))] });
   const { data, error } = await sb.from('note_reactions').select('emoji, created_at, profiles!note_reactions_user_id_fkey(id,username,full_name,avatar_path)')
     .eq('note_id', n.id).order('created_at', { ascending: false });
   if (error) return fail(error);
   await signUrls(data.map(r => r.profiles.avatar_path));
-  list.replaceChildren(...(data.length ? data.map(r => userRow(r.profiles, h('span', { class: 'react-show' }, r.emoji)))
-    : [h('p', { class: 'muted center small' }, 'No reactions yet')]));
+  people.replaceChildren(...(data.length ? data.map(r => h('a', { class: 'nv-reactor', href: '#/u/' + r.profiles.username },
+      h('div', { class: 'nv-reactor-av' }, avatar(r.profiles.avatar_path, 52), h('span', { class: 'nv-reactor-emoji' }, r.emoji)),
+      h('span', { class: 'small ellipsis' }, r.profiles.username)))
+    : [h('p', { class: 'muted center small nv-empty' }, 'No reactions yet. When people react, they show up here.')]));
 }
 
 // ---------- composer ----------
