@@ -110,7 +110,8 @@ function noteStage(n, profile) {
       h('i', { class: 'dot1' }), h('i', { class: 'dot2' })),
     h('div', { class: 'nv-avatar' + (n.audience === 'close_friends' ? ' cf' : '') }, avatar(profile.avatar_path, 92)),
     n.image_path ? h('div', { class: 'nv-polaroid' }, mediaEl({ path: n.image_path, type: 'image' }, { cls: 'nv-photo' })) : null,
-    n.audio_path ? h('div', { class: 'nv-audio' }, h('span', { class: 'nv-audio-title' }, icon(n.audio_title === 'Voice note' ? 'mic' : 'music', 14), n.audio_title || 'Audio'),
+    n.audio_path ? h('div', { class: 'nv-audio' },
+      n.body ? h('span', { class: 'nv-audio-title' }, icon(n.audio_title === 'Voice note' ? 'mic' : 'music', 14), n.audio_title || 'Audio') : null,
       notePlayer(n.audio_path, { isPath: true })) : null,
     n.location_name ? h('span', { class: 'nv-loc' }, icon('pin', 14), n.location_name) : null);
 }
