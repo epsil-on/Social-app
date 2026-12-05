@@ -219,8 +219,8 @@ const LENSES = {
     label: 'Crown',
     draw(ctx, f) {
       const { d } = f;
-      ctx.save(); ctx.translate(f.top.x, f.top.y); ctx.rotate(f.angle); ctx.translate(0, -d * 0.55);
-      const w = d * 1.7, hgt = d * 0.9;
+      ctx.save(); ctx.translate(f.top.x, f.top.y); ctx.rotate(f.angle); ctx.translate(0, -d * 0.18);
+      const w = d * 1.5, hgt = d * 0.8;
       const g = ctx.createLinearGradient(0, -hgt, 0, 0);
       g.addColorStop(0, '#ffe27a'); g.addColorStop(1, '#d99a1c');
       ctx.fillStyle = g; ctx.strokeStyle = '#a86b0c'; ctx.lineWidth = d * 0.04;
