@@ -89,7 +89,13 @@ function buildShell() {
   shell = { main, nav, notifBadge, dmBadge, navAv };
   drawNavAvatar();
 }
-function drawNavAvatar() { if (shell) { shell.navAv.replaceChildren(avatar(state.me.avatar_path, 27)); shell.nav.lastChild.href = '#/u/' + state.me.username; } }
+function drawNavAvatar() {
+  if (!shell) return;
+  // No photo: outlined profile icon matching the other tabs. Photo: round picture.
+  shell.navAv.replaceChildren(state.me.avatar_path ? avatar(state.me.avatar_path, 28) : icon('user', 26));
+  shell.navAv.classList.toggle('has-photo', !!state.me.avatar_path);
+  shell.nav.lastChild.href = '#/u/' + state.me.username;
+}
 
 export function applyMe(row) { state.me = row; drawNavAvatar(); }
 

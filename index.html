@@ -92,7 +92,9 @@ textarea.input{resize:vertical}
 .bottom-nav a{padding:10px 14px;color:var(--muted);position:relative}
 .bottom-nav a.on{color:var(--fg)}
 .bottom-nav a.on svg{stroke-width:2.4}
-.nav-av .av{border:2px solid transparent} .bottom-nav a.on .nav-av .av{border-color:var(--fg)}
+.nav-av{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px}
+.nav-av .av{border:2px solid transparent;box-sizing:content-box}
+.bottom-nav a.on .nav-av .av{border-color:var(--fg)}
 body.immersive .topbar,body.chat-mode .topbar,body.chat-mode .bottom-nav{display:none}
 body.chat-mode .main{padding-bottom:0}
 
