@@ -3,7 +3,7 @@ import { sb, state, h, icon, go, toast, fail, modal, confirmDialog, busy, signUr
 import { openCamera, filteredPhoto } from './create.js';
 
 export const CATEGORIES = [
-  ['top', 'Tops'], ['bottom', 'Bottoms'], ['dress', 'Dresses'], ['outerwear', 'Coats & jackets'],
+  ['top', 'Shirts & tops'], ['bottom', 'Pants & bottoms'], ['dress', 'Dresses'], ['outerwear', 'Coats & jackets'],
   ['shoes', 'Shoes'], ['accessory', 'Accessories'], ['bag', 'Bags'], ['sport', 'Sport'],
 ];
 const catLabel = (k) => (CATEGORIES.find(c => c[0] === k) || [k, k])[1];
@@ -15,43 +15,98 @@ async function loadItems() {
   return data;
 }
 
-// Same outfit all day, a new one each day: seeded by the date
-function seeded(seed) { let s = seed; return () => { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296; }; }
-function todaysPick(items) {
-  const d = new Date();
-  const rnd = seeded(d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate() + state.me.id.charCodeAt(0));
-  const pickOne = (cat) => { const list = items.filter(i => i.category === cat); return list.length ? list[Math.floor(rnd() * list.length)] : null; };
+// Same suggestions all day, new ones each day: seeded by the date
+function seeded(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296; }; }
+function makeOutfit(items, rnd) {
+  const pickOne = (cats) => { const list = items.filter(i => cats.includes(i.category)); return list.length ? list[Math.floor(rnd() * list.length)] : null; };
   const tops = items.filter(i => i.category === 'top').length, dresses = items.filter(i => i.category === 'dress').length;
   const useDress = dresses && (!tops || rnd() < dresses / (dresses + tops));
-  const outfit = useDress ? [pickOne('dress')] : [pickOne('top'), pickOne('bottom')];
-  outfit.push(pickOne('outerwear'), pickOne('shoes'), pickOne('accessory') || pickOne('bag'));
+  const outfit = useDress ? [pickOne(['dress'])] : [pickOne(['top']), pickOne(['bottom'])];
+  if (rnd() < 0.6) outfit.push(pickOne(['outerwear']));
+  outfit.push(pickOne(['shoes']), pickOne(['accessory', 'bag']));
   return outfit.filter(Boolean);
 }
+function suggestions(items, count = 6) {
+  const d = new Date();
+  const base = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+  const seen = new Set(), out = [];
+  for (let k = 0; k < count * 4 && out.length < count; k++) {
+    const o = makeOutfit(items, seeded(base * 31 + k * 7919 + state.me.id.charCodeAt(0)));
+    if (!o.some(i => ['top', 'dress', 'bottom'].includes(i.category))) continue;
+    const key = o.map(i => i.id).sort().join(',');
+    if (seen.has(key)) continue;
+    seen.add(key); out.push(o);
+  }
+  return out;
+}
+// Bars under the circles: All shows the chosen outfit, the rest show clothes of that type
+const BARS = [['all', 'All'], ['shoes', 'Shoes', ['shoes']], ['shirts', 'Shirts', ['top']], ['pants', 'Pants', ['bottom']],
+  ['accessories', 'Accessories', ['accessory', 'bag']], ['dresses', 'Dresses', ['dress']]];
 
 export async function viewCloset(root) {
-  const pick = h('div', { class: 'pick-card' }, h('div', { class: 'spinner' }));
+  const circles = h('div', { class: 'sugg-row' });
+  const bars = h('div', { class: 'closet-cats' });
+  const card = h('div', { class: 'pick-card' }, h('div', { class: 'spinner' }));
   root.append(
     h('header', { class: 'page-head closet-head' }, h('strong', { class: 'grow center' }, 'Closet')),
     h('div', { class: 'closet-page' },
       h('h2', { class: 'todays-pick' }, "Today's pick"),
       h('p', { class: 'muted small center' }, new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })),
-      pick,
+      circles, bars, card,
       h('div', { class: 'closet-bars' },
         h('button', { class: 'closet-bar', onclick: () => go('#/closet/all') }, icon('hanger', 22), 'Closet'),
         h('button', { class: 'closet-bar primary', onclick: addItemChoice }, icon('add', 22), 'Add item'))));
+
   const items = await loadItems();
-  const outfit = todaysPick(items);
-  if (!outfit.length) {
-    pick.replaceChildren(h('div', { class: 'pick-empty' }, icon('hanger', 40),
-      h('strong', {}, items.length ? 'Add tops, bottoms or dresses' : 'Your closet is empty'),
-      h('p', { class: 'muted small' }, items.length ? 'Today\'s pick builds an outfit from your tops, bottoms, dresses, shoes and jackets.'
-        : 'Add photos of your clothes and you will get an outfit suggestion here every day.')));
-    return;
+  const outfits = suggestions(items);
+  let sel = 0, bar = 'all';
+  const get = await signUrls(items.map(i => i.image_path));
+
+  function drawCircles() {
+    if (!outfits.length) {
+      circles.replaceChildren(...Array.from({ length: 6 }, () => h('div', { class: 'sugg empty' }, icon('hanger', 24))));
+      return;
+    }
+    circles.replaceChildren(...outfits.map((o, k) => {
+      const main = o.find(i => ['dress', 'top'].includes(i.category)) || o[0];
+      const second = o.find(i => i !== main && ['bottom', 'shoes', 'outerwear'].includes(i.category));
+      return h('button', { class: 'sugg' + (k === sel ? ' on' : ''), 'aria-label': 'Outfit ' + (k + 1), onclick: () => { sel = k; bar = 'all'; draw(); } },
+        h('img', { src: get(main.image_path), alt: '' }),
+        second ? h('img', { class: 'sugg-2', src: get(second.image_path), alt: '' }) : null);
+    }));
   }
-  const get = await signUrls(outfit.map(i => i.image_path));
-  pick.replaceChildren(h('div', { class: 'pick-grid n' + outfit.length }, outfit.map(i =>
-    h('figure', { class: 'pick-item' }, h('img', { src: get(i.image_path), alt: i.name || catLabel(i.category) }),
-      h('figcaption', { class: 'small' }, i.name || catLabel(i.category))))));
+  function drawBars() {
+    bars.replaceChildren(...BARS.map(([k, label]) => h('button', { class: 'closet-cat' + (bar === k ? ' on' : ''), onclick: () => { bar = k; draw(); } }, label)));
+  }
+  function drawCard() {
+    if (bar === 'all') {
+      const outfit = outfits[sel];
+      if (!outfit) {
+        card.replaceChildren(h('div', { class: 'pick-empty' }, icon('hanger', 40),
+          h('strong', {}, items.length ? 'Add shirts, pants or dresses' : 'Your closet is empty'),
+          h('p', { class: 'muted small' }, items.length ? 'Outfit suggestions are built from your shirts, pants, dresses, shoes and accessories.'
+            : 'Add photos of your clothes and you will get outfit suggestions here every day.')));
+        return;
+      }
+      card.replaceChildren(h('div', { class: 'pick-grid n' + outfit.length }, outfit.map(i =>
+        h('figure', { class: 'pick-item' }, h('img', { src: get(i.image_path), alt: i.name || catLabel(i.category) }),
+          h('figcaption', { class: 'small' }, i.name || catLabel(i.category))))));
+      return;
+    }
+    const cats = BARS.find(b => b[0] === bar)[2];
+    const list = items.filter(i => cats.includes(i.category));
+    const label = BARS.find(b => b[0] === bar)[1];
+    if (!list.length) {
+      card.replaceChildren(h('div', { class: 'pick-empty' }, icon('hanger', 40), h('strong', {}, `No ${label.toLowerCase()} yet`),
+        h('button', { class: 'btn primary small', onclick: addItemChoice }, 'Add item')));
+      return;
+    }
+    card.replaceChildren(h('div', { class: 'cat-grid' }, list.map(i =>
+      h('figure', { class: 'pick-item' }, h('img', { src: get(i.image_path), alt: i.name || label }),
+        h('figcaption', { class: 'small' }, i.name || catLabel(i.category))))));
+  }
+  function draw() { drawCircles(); drawBars(); drawCard(); }
+  draw();
 }
 
 // ---------- add item ----------
