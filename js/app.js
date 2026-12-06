@@ -89,7 +89,8 @@ function buildShell() {
     h('a', { href: '#/feed', class: 'icon-btn top-feed', 'aria-label': 'Stories, posts and reels', title: 'Feed' }, icon('arrowLeft', 24)),
     h('span', { class: 'grow' }), brand,
     h('a', { href: '#/search', class: 'icon-btn top-search', 'aria-label': 'Search' }, icon('search', 24)),
-    h('a', { href: '#/notifications', class: 'icon-btn rel', 'aria-label': 'Notifications' }, icon('bell', 24), notifBadge));
+    h('a', { href: '#/notifications', class: 'icon-btn rel', 'aria-label': 'Notifications' }, icon('bell', 24), notifBadge),
+    h('a', { href: '#/inbox', class: 'icon-btn top-dms', 'aria-label': 'Back to messages', title: 'Messages' }, icon('arrowRight', 24)));
   const nav = h('nav', { class: 'bottom-nav' },
     h('a', { href: '#/', 'data-r': 'home', 'aria-label': 'Home' }, icon('home', 26)),
     h('a', { href: '#/music', 'data-r': 'music', 'aria-label': 'Music' }, icon('headphones', 27)),
@@ -186,6 +187,7 @@ async function render() {
   document.body.classList.toggle('in-dms', /^#\/(inbox|locked)/.test(hash));
   document.body.classList.toggle('no-brand', /^#\/(notifications|search|settings|music)/.test(hash));
   document.body.classList.toggle('no-search', /^#\/(music|closet)/.test(hash));
+  document.body.classList.toggle('in-feed', /^#\/feed(\/|$)/.test(hash));
   document.body.classList.toggle('closet-main', /^#\/closet\/?$/.test(hash));
   const main = h('div', { class: 'view' });
   shell.main.replaceChildren(main);
