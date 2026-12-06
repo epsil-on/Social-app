@@ -1,5 +1,5 @@
 // App shell: auth, routing, navigation, badges, realtime alerts.
-import { sb, state, h, icon, go, toast, fail, modal, busy, debounce, longPress, avatar, APP_NAME } from './core.js';
+import { sb, state, h, icon, go, toast, fail, modal, busy, debounce, avatar, APP_NAME } from './core.js';
 import { viewFeed, viewPost, viewReels } from './feed.js';
 import { viewNoteComposer } from './notes.js';
 import { viewCreateMedia, openCreateMenu } from './create.js';
@@ -72,12 +72,12 @@ function authScreen(mode = 'signin') {
 // ---------- shell ----------
 let shell = null;
 function buildShell() {
-  const brand = h('div', { class: 'brand-small', title: APP_NAME }, APP_NAME);
-  longPress(brand, unlockLocked);
+  // Tapping the app name opens the locked chats (asks for the PIN)
+  const brand = h('button', { class: 'brand-small', 'aria-label': APP_NAME + ' - locked chats', onclick: unlockLocked }, APP_NAME);
   const notifBadge = h('span', { class: 'dot-badge', hidden: true });
   const dmBadge = h('span', { class: 'dot-badge count', hidden: true });
   const navAv = h('span', { class: 'nav-av' });
-  const top = h('header', { class: 'topbar' }, brand, h('span', { class: 'grow' }),
+  const top = h('header', { class: 'topbar' }, h('span', { class: 'grow' }), brand,
     h('a', { href: '#/search', class: 'icon-btn', 'aria-label': 'Search' }, icon('search', 24)),
     h('a', { href: '#/notifications', class: 'icon-btn rel', 'aria-label': 'Notifications' }, icon('bell', 24), notifBadge));
   const nav = h('nav', { class: 'bottom-nav' },

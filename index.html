@@ -89,7 +89,8 @@ textarea.input{resize:vertical}
 /* layout */
 #app{max-width:520px;margin:0 auto;min-height:100%;position:relative}
 .topbar{position:sticky;top:0;z-index:20;height:var(--top-h);display:flex;align-items:center;gap:4px;padding:0 10px 0 16px;background:var(--bg);border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top)}
-.brand-small{font-size:22px;font-weight:700;letter-spacing:-.5px;user-select:none;-webkit-user-select:none;cursor:default}
+.brand-small{position:absolute;left:50%;transform:translateX(-50%);font-family:"Dancing Script","Brush Script MT",cursive;font-size:32px;font-weight:700;line-height:1;user-select:none;-webkit-user-select:none;padding:4px 8px}
+.topbar{position:sticky}
 .main{padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 8px)}
 .bottom-nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:520px;height:calc(var(--nav-h) + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);display:flex;justify-content:space-around;align-items:center;background:var(--bg);border-top:1px solid var(--line);z-index:30}
 .bottom-nav a{padding:10px 14px;color:var(--muted);position:relative}

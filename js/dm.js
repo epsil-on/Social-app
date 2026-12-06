@@ -33,7 +33,7 @@ export async function setPinDialog(firstTime) {
   const pin2 = h('input', { class: 'input pin', type: 'password', inputmode: 'numeric', maxlength: 8, placeholder: 'Repeat new PIN' });
   const btn = h('button', { class: 'btn primary block', type: 'submit' }, 'Save PIN');
   const form = h('form', { class: 'col gap' },
-    h('p', { class: 'muted' }, firstTime ? 'Locked chats are hidden from your inbox. Long-press the app name or the Messages title to open them. Set a PIN first.'
+    h('p', { class: 'muted' }, firstTime ? 'Locked chats are hidden from your inbox. Tap the app name at the top to open them. Set a PIN first.'
       : 'Change the PIN that protects your locked chats.'),
     hasPin ? old : null, pin, pin2, btn);
   const m = modal(hasPin ? 'Change PIN' : 'Set a PIN', form);
@@ -409,7 +409,7 @@ export async function viewChat(root, cleanups, convId) {
     const { error } = await sb.from('conversation_members').update({ is_locked: on }).eq('conversation_id', convId).eq('user_id', state.me.id);
     if (error) return fail(error);
     meRow.is_locked = on;
-    toast(on ? 'Chat locked. Long-press the Messages title to find it.' : 'Chat unlocked');
+    toast(on ? 'Chat locked. Tap the app name at the top to find it.' : 'Chat unlocked');
     if (on) { state.lockUnlocked = false; go('#/inbox'); }
   }
   function chatMenu() {

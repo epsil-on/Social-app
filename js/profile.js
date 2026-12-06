@@ -488,7 +488,7 @@ export async function viewSettings(root) {
       toggle('Ghost mode', 'Watch stories without appearing in viewer lists, and read messages without sending "Seen".', 'ghost_mode'),
       link('Close friends', () => manageCloseFriends()),
       link('Locked chats PIN', () => setPinDialog(false)),
-      h('p', { class: 'muted small pad-x' }, 'To open locked chats, long-press the app name at the top, or the Messages title.')),
+      h('p', { class: 'muted small pad-x' }, 'To open locked chats, tap the app name at the top.')),
     h('h3', { class: 'section-title' }, 'Notifications'),
     h('div', { class: 'group' },
       toggle('Likes', null, 'notif_likes'), toggle('Comments', null, 'notif_comments'),
