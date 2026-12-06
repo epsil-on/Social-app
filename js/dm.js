@@ -491,7 +491,7 @@ export async function viewChat(root, cleanups, convId) {
         h('button', { class: 'cs-font font-' + k + (curFont === k ? ' on' : ''), onclick: async () => { await setLook({ font: k }); draw(); } }, h('span', { class: 'bubble' }, 'Aa'), h('span', { class: 'small' }, label))));
       const media = h('div', { class: 'cs-media' }, h('div', { class: 'spinner' }));
 
-      body.replaceChildren(
+      body.replaceChildren(...[
         h('div', { class: 'cs-head' },
           conv.is_group ? h('div', { class: 'av empty group', style: 'width:84px;height:84px' }, icon('users', 36)) : avatar(peer?.avatar_path, 84),
           h('div', { class: 'cs-name' }, conv.is_group ? (conv.title || name) : (peer?.full_name || peer?.username || name)),
@@ -506,7 +506,7 @@ export async function viewChat(root, cleanups, convId) {
         section('Privacy',
           row('lock', meRow.is_locked ? 'Unlock chat' : 'Lock chat', h('span', { class: 'muted small' }, meRow.is_locked ? 'Hidden behind PIN' : 'Hide behind PIN'), async () => { await setLocked(!meRow.is_locked); if (!meRow.is_locked) draw(); }),
           row(meRow.muted ? 'bellOff' : 'bell', 'Mute notifications', h('input', { type: 'checkbox', class: 'switch', checked: meRow.muted, onclick: (e) => e.stopPropagation(), onchange: async (e) => { await setMuted(e.target.checked); draw(); } }))),
-        section('', row('trash', conv.is_group ? 'Leave group' : 'Delete chat', null, () => { close(); leave(); }, true)));
+        section('', row('trash', conv.is_group ? 'Leave group' : 'Delete chat', null, () => { close(); leave(); }, true))].filter(Boolean));
       loadMedia(media, close);
     }
     function renameGroup() {

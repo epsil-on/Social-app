@@ -872,3 +872,10 @@ end $$;
 revoke execute on function public.notify_note_reaction() from public, anon, authenticated;
 create trigger note_reactions_notify after insert or update of emoji on public.note_reactions
   for each row execute function public.notify_note_reaction();
+
+-- =========================================================
+-- CALLS (voice/video) + CHAT SETTINGS
+-- See migration calls_and_chat_settings: direct_conversation(), calls table + calls_guard trigger,
+-- is_call_participant() with realtime.messages policies for private "call:<id>" broadcast channels,
+-- messages.call_id, conversation_members.muted/theme/font, get_inbox() with is_muted + last_call_id.
+-- =========================================================
