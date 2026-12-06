@@ -90,7 +90,7 @@ function buildShell() {
     h('a', { href: '#/notifications', class: 'icon-btn rel', 'aria-label': 'Notifications' }, icon('bell', 24), notifBadge));
   const nav = h('nav', { class: 'bottom-nav' },
     h('a', { href: '#/', 'data-r': 'home', 'aria-label': 'Home' }, icon('home', 26)),
-    h('a', { href: '#/reels', 'data-r': 'reels', 'aria-label': 'Reels' }, icon('reels', 26)),
+    h('a', { href: '#/listen', 'data-r': 'listen', 'aria-label': 'Listen' }, icon('headphones', 27)),
     h('a', { href: '#/closet', 'data-r': 'closet', 'aria-label': 'Closet' }, icon('hanger', 28)),
     h('a', { href: '#/inbox', 'data-r': 'inbox', class: 'rel', 'aria-label': 'Messages' }, icon('send', 25), dmBadge),
     h('a', { href: '#/u/' + state.me.username, 'data-r': 'me', 'aria-label': 'Profile' }, navAv));
@@ -146,7 +146,8 @@ function startGlobalRealtime() {
 const routes = [
   [/^#?\/?$/, viewFeed, 'home'],
   [/^#\/feed\/(favorites|close|friends)$/, viewFeed, 'home'],
-  [/^#\/reels$/, viewReels, 'reels'],
+  [/^#\/reels$/, viewReels, 'inbox'],
+  [/^#\/listen$/, () => {}, 'listen'],
   [/^#\/saved$/, viewSaved, 'me'],
   [/^#\/calls$/, viewCallLog, 'inbox'],
   [/^#\/create\/note$/, viewNoteComposer, 'inbox'],
