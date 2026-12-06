@@ -183,6 +183,7 @@ async function render() {
   document.body.classList.toggle('in-dms', /^#\/(inbox|locked)/.test(hash));
   document.body.classList.toggle('no-brand', /^#\/(notifications|search|settings|music)/.test(hash));
   document.body.classList.toggle('no-search', /^#\/(music|closet)/.test(hash));
+  document.body.classList.toggle('closet-main', /^#\/closet\/?$/.test(hash));
   const main = h('div', { class: 'view' });
   shell.main.replaceChildren(main);
   shell.main.scrollTop = 0;
