@@ -85,10 +85,11 @@ function buildShell() {
   const notifBadge = h('span', { class: 'dot-badge', hidden: true });
   const dmBadge = h('span', { class: 'dot-badge count', hidden: true });
   const navAv = h('span', { class: 'nav-av' });
-  const top = h('header', { class: 'topbar' }, h('span', { class: 'grow' }), brand,
+  const top = h('header', { class: 'topbar' },
+    h('a', { href: '#/feed', class: 'icon-btn top-feed', 'aria-label': 'Stories, posts and reels', title: 'Feed' }, icon('arrowLeft', 24)),
+    h('span', { class: 'grow' }), brand,
     h('a', { href: '#/search', class: 'icon-btn top-search', 'aria-label': 'Search' }, icon('search', 24)),
-    h('a', { href: '#/notifications', class: 'icon-btn rel', 'aria-label': 'Notifications' }, icon('bell', 24), notifBadge),
-    h('a', { href: '#/feed', class: 'icon-btn top-feed', 'aria-label': 'Stories, posts and reels', title: 'Feed' }, icon('arrowRight', 24)));
+    h('a', { href: '#/notifications', class: 'icon-btn rel', 'aria-label': 'Notifications' }, icon('bell', 24), notifBadge));
   const nav = h('nav', { class: 'bottom-nav' },
     h('a', { href: '#/', 'data-r': 'home', 'aria-label': 'Home' }, icon('home', 26)),
     h('a', { href: '#/music', 'data-r': 'music', 'aria-label': 'Music' }, icon('headphones', 27)),

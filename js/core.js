@@ -97,6 +97,7 @@ const P = {
   callMissed: '<path d="m3 7 7 7 4-4 7 7"/><path d="M21 11v6h-6"/>',
   callNoAnswer: '<path d="M8 16 17 7"/><path d="M10 7h7v7"/><path d="m3 15 6 6"/><path d="m9 15-6 6"/>',
   headphones: '<path d="M4.3 13.2a7.7 7.7 0 0 1 15.4 0" stroke-width="2.3"/><g fill="currentColor" stroke="none"><rect x="4.1" y="12.6" width="3.1" height="8" rx="1.55"/><rect x="2" y="14.4" width="1.5" height="4.4" rx=".75"/><rect x="16.8" y="12.6" width="3.1" height="8" rx="1.55"/><rect x="20.5" y="14.4" width="1.5" height="4.4" rx=".75"/><rect x="8.5" y="15.5" width=".9" height="3" rx=".45"/><rect x="10" y="14" width=".9" height="6" rx=".45"/><rect x="11.55" y="12.5" width=".9" height="9" rx=".45"/><rect x="13.1" y="14" width=".9" height="6" rx=".45"/><rect x="14.6" y="15.5" width=".9" height="3" rx=".45"/></g>',
+  arrowLeft: '<path d="M20 12H5"/><path d="m11 6-6 6 6 6"/>',
   arrowRight: '<path d="M4 12h15"/><path d="m13 6 6 6-6 6"/>',
   chevDown: '<path d="m6 9 6 6 6-6"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
