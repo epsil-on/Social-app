@@ -135,7 +135,7 @@ class CallSession {
   drawControls() {
     const live = !!this.startedAt;
     const ctrls = [
-      this.btn(this.speaker ? 'volume' : 'mute', this.speaker ? 'Speaker' : 'Speaker', () => this.toggleSpeaker(), this.speaker ? 'on' : ''),
+      this.btn('volume', 'Speaker', () => this.toggleSpeaker(), this.speaker ? 'on' : ''),
       this.btn(this.micOn ? 'mic' : 'micOff', this.micOn ? 'Mute' : 'Muted', () => this.toggleMic(), this.micOn ? '' : 'on'),
     ];
     if (this.video) {
