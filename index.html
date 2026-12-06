@@ -524,6 +524,72 @@ body.note-mode .topbar{display:none}
 .nv-buttons{display:flex;gap:10px}
 @media (prefers-reduced-motion:reduce){.nv-sheet,.react.pop{animation:none!important}}
 
+
+/* calls */
+.call{position:fixed;inset:0;z-index:110;background:#111318;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:calc(60px + env(safe-area-inset-top)) 20px calc(40px + env(safe-area-inset-bottom))}
+.call-remote,.call-local{display:none}
+.call.video .call-remote{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+.call.video.has-local .call-local{display:block;position:absolute;top:calc(16px + env(safe-area-inset-top));right:16px;width:104px;height:150px;object-fit:cover;border-radius:14px;border:2px solid rgba(255,255,255,.7);transform:scaleX(-1);z-index:2;background:#222}
+.call-local.back{transform:none}
+.call.cam-off .call-local{opacity:.2}
+.call-info{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
+.call.video.live .call-info{align-self:flex-start;flex-direction:row;gap:10px;background:rgba(0,0,0,.35);padding:6px 12px 6px 6px;border-radius:24px}
+.call.video.live .call-info .av{width:32px!important;height:32px!important}
+.call.video.live .call-name{font-size:15px}
+.call-name{font-size:24px;font-weight:700}
+.call-status{font-size:15px;color:#c7c7d1;font-variant-numeric:tabular-nums}
+.call-controls{position:relative;z-index:1;display:flex;gap:22px;justify-content:center}
+.call-btn{display:flex;flex-direction:column;align-items:center;gap:6px;color:#fff;font-size:12px}
+.call-btn .ic{width:62px;height:62px;border-radius:50%;background:rgba(255,255,255,.16);display:flex;align-items:center;justify-content:center}
+.call-btn.off .ic{background:#fff;color:#111}
+.call-btn.end .ic{background:#e5384f}
+.call-btn.accept .ic{background:#1f9d55}
+/* call entries in chat */
+.bubble.call-bubble{padding:8px 10px}
+.call-entry{display:flex;align-items:center;gap:10px;white-space:normal}
+.call-ic{width:34px;height:34px;border-radius:50%;background:rgba(0,0,0,.08);display:flex;align-items:center;justify-content:center;flex:none}
+.msg.mine .call-ic{background:rgba(255,255,255,.2)}
+.msg.mine .call-entry .muted{color:rgba(255,255,255,.8)}
+.call-entry.missed strong,.call-entry.missed .call-ic{color:#e5384f}
+.call-again{margin-left:6px;font-size:12px;font-weight:700;padding:5px 10px;border-radius:14px;background:rgba(0,0,0,.08);color:inherit}
+.msg.mine .call-again{background:rgba(255,255,255,.2)}
+.chat-head .icon-btn{padding:7px}
+/* chat settings sheet */
+.cs-sheet{position:relative;width:100%;max-width:460px;max-height:90vh;overflow:auto;background:var(--bg);border-radius:20px 20px 0 0;padding:8px 0 calc(16px + env(safe-area-inset-bottom));animation:sheetup .2s ease-out}
+@media (min-width:600px){.cs-sheet{border-radius:20px}}
+.cs-grab{width:38px;height:4px;border-radius:2px;background:var(--line);margin:2px auto 6px}
+.cs-body{display:flex;flex-direction:column;gap:6px}
+.cs-head{display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px 20px 6px;text-align:center}
+.cs-head .av{margin-bottom:6px}
+.cs-name{font-size:20px;font-weight:700}
+.cs-rename-row{width:100%;max-width:320px;margin-top:8px}
+.cs-actions{display:flex;justify-content:center;gap:8px;padding:10px 12px 12px;flex-wrap:wrap}
+.cs-action{display:flex;flex-direction:column;align-items:center;gap:6px;width:68px;font-size:12px;font-weight:600}
+.cs-action-ic{width:48px;height:48px;border-radius:16px;background:var(--bg2);display:flex;align-items:center;justify-content:center}
+.cs-action.on .cs-action-ic{background:var(--fg);color:var(--bg)}
+.cs-section{margin:0 12px;padding:12px 14px;border-radius:16px;background:var(--bg2);display:flex;flex-direction:column;gap:10px}
+.cs-section h4{font-size:13px;font-weight:700;color:var(--muted);text-transform:none}
+.cs-section h4:empty{display:none}
+.cs-themes{display:flex;gap:10px;overflow-x:auto;scrollbar-width:none}
+.cs-theme{display:flex;flex-direction:column;align-items:center;gap:4px;flex:none}
+.cs-swatch{width:52px;height:52px;border-radius:14px;background:var(--chat-bg,var(--bg));border:2px solid var(--line);display:flex;flex-direction:column;justify-content:center;gap:4px;padding:8px}
+.cs-swatch i{display:block;height:9px;border-radius:5px}
+.cs-swatch .a{width:70%;background:var(--b-theirs,var(--line))}
+.cs-swatch .b{width:70%;align-self:flex-end;background:var(--b-mine,var(--accent))}
+.cs-theme.theme-default{--chat-bg:var(--bg);--b-mine:var(--accent);--b-theirs:var(--line)}
+.cs-theme.on .cs-swatch{border-color:var(--fg)}
+.cs-fonts{display:flex;gap:8px}
+.cs-font{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 4px;border-radius:12px;background:var(--bg);border:2px solid transparent}
+.cs-font .bubble{background:transparent;padding:0;font-size:20px;font-weight:600}
+.cs-font.on{border-color:var(--fg)}
+.cs-media{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.cs-media .muted{grid-column:1/-1}
+.cs-tile{position:relative;aspect-ratio:1;border-radius:8px;overflow:hidden;background:var(--line)}
+.cs-tile img,.cs-tile video{width:100%;height:100%;object-fit:cover}
+.cs-row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:4px 0;font-weight:500}
+.cs-row-ic{width:34px;height:34px;border-radius:10px;background:var(--bg);display:flex;align-items:center;justify-content:center}
+.cs-row.danger{color:var(--danger)}
+
 /* notifications */
 .notif{display:flex;align-items:center;gap:12px;padding:10px 0}
 .notif.unread p{font-weight:500}

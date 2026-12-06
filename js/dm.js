@@ -1,7 +1,8 @@
 // Direct messages: inbox tabs, notes row, chats, groups, requests, locked chats.
-import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy, timeAgo, clock,
+import { sb, state, h, icon, go, toast, fail, modal, confirmDialog, busy, timeAgo, clock,
   avatar, mediaEl, signUrls, uploadFile, kindOf, createRecorder, searchUsers, userRow, longPress } from './core.js';
 import { loadNotes } from './notes.js';
+import { startCall, callLabel } from './calls.js';
 import { refreshBadges } from './app.js';
 
 // ---------- locked chats PIN ----------
@@ -54,6 +55,7 @@ export async function setPinDialog(firstTime) {
 function convName(c) { return c.is_group ? (c.title || c.member_names || 'Group') : c.peer_username; }
 function preview(c) {
   const who = c.last_sender === state.me.id ? 'You: ' : '';
+  if (c.last_call_id) return who === 'You: ' ? 'You called' : 'Call';
   if (c.last_body) return who + c.last_body;
   if (c.last_media_type === 'image') return who + 'Sent a photo';
   if (c.last_media_type === 'video') return who + 'Sent a video';
@@ -65,7 +67,7 @@ function convRow(c) {
   const av = c.is_group ? h('div', { class: 'av empty group', style: 'width:52px;height:52px' }, icon('users', 24)) : avatar(c.peer_avatar, 52);
   return h('a', { href: '#/c/' + c.conversation_id, class: 'conv' + (c.unread_count ? ' unread' : '') }, av,
     h('div', { class: 'grow min0' },
-      h('div', { class: 'row gap-s' }, h('span', { class: 'strong ellipsis' }, convName(c)), c.is_locked ? icon('lock', 14, 'muted') : null),
+      h('div', { class: 'row gap-s' }, h('span', { class: 'strong ellipsis' }, convName(c)), c.is_locked ? icon('lock', 14, 'muted') : null, c.is_muted ? icon('bellOff', 14, 'muted') : null),
       h('div', { class: 'muted small ellipsis' }, preview(c), c.last_message_at ? ' · ' + timeAgo(c.last_message_at) : '')),
     c.unread_count ? h('span', { class: 'badge' }, c.unread_count > 99 ? '99+' : String(c.unread_count)) : null);
 }
@@ -180,7 +182,7 @@ export async function viewChat(root, cleanups, convId) {
   cleanups.push(() => document.body.classList.remove('chat-mode'));
   const [{ data: conv, error: e1 }, { data: members, error: e2 }] = await Promise.all([
     sb.from('conversations').select('*').eq('id', convId).maybeSingle(),
-    sb.from('conversation_members').select('user_id,status,is_locked,seen_at,profiles(id,username,full_name,avatar_path)').eq('conversation_id', convId),
+    sb.from('conversation_members').select('user_id,status,is_locked,muted,theme,font,seen_at,profiles(id,username,full_name,avatar_path)').eq('conversation_id', convId),
   ]);
   if (e1 || e2) return fail(e1 || e2);
   if (!conv) { root.append(h('p', { class: 'muted center pad' }, 'This chat is unavailable.')); return; }
@@ -192,16 +194,24 @@ export async function viewChat(root, cleanups, convId) {
   await signUrls(members.map(m => m.profiles.avatar_path));
 
   const name = conv.is_group ? (conv.title || others.map(o => o.profiles.username).join(', ') || 'Group') : (peer?.username || 'Chat');
-  const titleEl = h('div', { class: 'grow min0 click', onclick: () => conv.is_group ? groupInfo() : peer && go('#/u/' + peer.username) },
+  const canCall = () => !conv.is_group && peer && meRow.status === 'accepted' && others[0]?.status === 'accepted';
+  const callBtns = h('div', { class: 'row' });
+  const drawCallBtns = () => callBtns.replaceChildren(...(canCall() ? [
+    h('button', { class: 'icon-btn', 'aria-label': 'Voice call', title: 'Voice call', onclick: () => startCall(peer, convId, false) }, icon('phone', 22)),
+    h('button', { class: 'icon-btn', 'aria-label': 'Video call', title: 'Video call', onclick: () => startCall(peer, convId, true) }, icon('video', 24))] : []));
+  drawCallBtns();
+  const titleEl = h('div', { class: 'grow min0 click', onclick: () => openSettings() },
     h('div', { class: 'strong ellipsis' }, name),
     h('div', { class: 'muted small ellipsis' }, conv.is_group ? `${members.length} members` : (peer?.full_name || '')));
   root.append(h('header', { class: 'chat-head' },
     h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => go(meRow.is_locked ? '#/locked' : '#/inbox') }, icon('back', 26)),
     conv.is_group ? h('div', { class: 'av empty group', style: 'width:36px;height:36px' }, icon('users', 18)) : avatar(peer?.avatar_path, 36),
-    titleEl,
-    h('button', { class: 'icon-btn', 'aria-label': 'Chat options', onclick: chatMenu }, icon('more', 24))));
+    titleEl, callBtns,
+    h('button', { class: 'icon-btn', 'aria-label': 'Chat settings', title: 'Chat settings', onclick: () => openSettings() }, icon('info', 23))));
 
-  const chat = h('div', { class: `chat font-${state.me.dm_font} theme-${state.me.dm_theme}` });
+  const chat = h('div', { class: 'chat' });
+  const applyLook = () => { chat.className = `chat font-${meRow.font || state.me.dm_font} theme-${meRow.theme || state.me.dm_theme}`; };
+  applyLook();
   const msgsEl = h('div', { class: 'msgs' });
   chat.append(msgsEl);
   root.append(chat);
@@ -281,7 +291,8 @@ export async function viewChat(root, cleanups, convId) {
   function msgEl(m, prevSender) {
     const mine = m.sender_id === state.me.id;
     const sender = byId.get(m.sender_id);
-    const bubble = h('div', { class: 'bubble' + (m.media_path || m.shared_post_id ? ' media' : '') });
+    const bubble = h('div', { class: 'bubble' + (m.media_path || m.shared_post_id ? ' media' : '') + (m.call_id ? ' call-bubble' : '') });
+    if (m.call_id) bubble.append(callEntry(m.call_id));
     if (m.shared_post_id) bubble.append(sharedPost(m.shared_post_id));
     if (m.media_path) bubble.append(mediaEl({ path: m.media_path, type: m.media_type }, { autoplay: false, controls: m.media_type !== 'image', cls: 'msg-media' }));
     if (m.body) bubble.append(h('span', { class: 'msg-text' }, m.body));
@@ -299,6 +310,22 @@ export async function viewChat(root, cleanups, convId) {
       el.remove(); updateSeen();
     });
     return el;
+  }
+  const calls = new Map();
+  async function loadCalls(ids) {
+    const need = ids.filter(id => id && !calls.has(id));
+    if (!need.length) return;
+    const { data } = await sb.from('calls').select('*').in('id', need);
+    (data || []).forEach(c => calls.set(c.id, c));
+  }
+  function callEntry(id) {
+    const c = calls.get(id);
+    if (!c) return h('span', { class: 'call-entry muted' }, icon('phone', 18), 'Call');
+    const l = callLabel(c, state.me.id);
+    const again = canCall() ? h('button', { class: 'call-again', onclick: () => startCall(peer, convId, c.video) }, 'Call back') : null;
+    return h('div', { class: 'call-entry' + (l.missed ? ' missed' : '') },
+      h('span', { class: 'call-ic' }, icon(c.video ? 'video' : 'phone', 18)),
+      h('div', { class: 'col' }, h('strong', {}, l.title), l.sub ? h('span', { class: 'small muted' }, l.sub) : null), again);
   }
   function dayLabel(ts) {
     const d = new Date(ts), t = new Date();
@@ -327,7 +354,7 @@ export async function viewChat(root, cleanups, convId) {
     if (data.length < 40) allLoaded = true;
     if (!data.length) { if (!oldest) msgsEl.append(h('p', { class: 'muted center pad' }, 'No messages yet. Say hi.')); return; }
     oldest = data[data.length - 1].created_at;
-    await signUrls(data.map(m => m.media_path));
+    await Promise.all([signUrls(data.map(m => m.media_path)), loadCalls(data.map(m => m.call_id))]);
     renderBatch(data.reverse(), !!msgsEl.children.length && !!document.contains(msgsEl.firstChild));
   }
   function updateSeen() {
@@ -355,7 +382,7 @@ export async function viewChat(root, cleanups, convId) {
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: 'conversation_id=eq.' + convId }, async ({ new: m }) => {
       if (msgsEl.querySelector(`[data-id="${m.id}"]`)) return;
       msgsEl.querySelector('.muted.center')?.remove();
-      await signUrls([m.media_path]);
+      await Promise.all([signUrls([m.media_path]), loadCalls([m.call_id])]);
       const last = [...msgsEl.querySelectorAll('.msg:not(.pending)')].pop();
       const nearBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 200;
       const lastDay = [...msgsEl.querySelectorAll('.day')].pop()?.textContent;
@@ -412,41 +439,116 @@ export async function viewChat(root, cleanups, convId) {
     toast(on ? 'Chat locked. Tap the app name at the top to find it.' : 'Chat unlocked');
     if (on) { state.lockUnlocked = false; go('#/inbox'); }
   }
-  function chatMenu() {
-    const acts = [];
-    if (!conv.is_group && peer) acts.push({ label: 'View profile', run: () => go('#/u/' + peer.username) });
-    if (conv.is_group) acts.push({ label: 'Group info', run: groupInfo });
-    acts.push(meRow.is_locked ? { label: 'Unlock chat', run: () => setLocked(false) } : { label: 'Lock chat', run: () => setLocked(true) });
-    acts.push({ label: 'Chat font and theme', run: () => go('#/settings') });
-    acts.push({ label: conv.is_group ? 'Leave group' : 'Delete chat', danger: true, run: leave });
-    sheet(acts);
+  async function setMuted(on) {
+    const { error } = await sb.from('conversation_members').update({ muted: on }).eq('conversation_id', convId).eq('user_id', state.me.id);
+    if (error) return fail(error);
+    meRow.muted = on; refreshBadges();
+    toast(on ? 'Notifications muted for this chat' : 'Notifications on');
   }
-  function groupInfo() {
-    const nameIn = h('input', { class: 'input', maxlength: 60, placeholder: 'Group name' }); nameIn.value = conv.title || '';
-    const saveName = h('button', { class: 'btn ghost small' }, 'Rename');
-    saveName.onclick = async () => {
-      const { error } = await sb.from('conversations').update({ title: nameIn.value.trim() || null }).eq('id', convId);
-      if (error) return fail(error);
-      conv.title = nameIn.value.trim() || null; titleEl.firstChild.textContent = conv.title || name; toast('Group renamed');
-    };
-    const addIn = h('input', { type: 'search', class: 'input', placeholder: 'Add people' });
-    const addRes = h('div', { class: 'list' });
-    addIn.oninput = async () => {
-      const users = (await searchUsers(addIn.value)).filter(u => !byId.has(u.id));
-      await signUrls(users.map(u => u.avatar_path));
-      addRes.replaceChildren(...users.map(u => userRow(u, h('button', { class: 'btn primary small', onclick: async (e) => {
-        const { error } = await sb.rpc('add_group_members', { p_conv: convId, p_members: [u.id] });
+  async function setLook(patch) {
+    const { error } = await sb.from('conversation_members').update(patch).eq('conversation_id', convId).eq('user_id', state.me.id);
+    if (error) return fail(error);
+    Object.assign(meRow, patch); applyLook();
+  }
+
+  // Chat settings: styled sheet with profile header, quick actions, look, shared media, members
+  function openSettings() {
+    const close = () => { wrap.classList.add('closing'); setTimeout(() => wrap.remove(), 150); };
+    window.addEventListener('hashchange', close, { once: true });
+    const body = h('div', { class: 'cs-body' });
+    const sheetEl = h('div', { class: 'cs-sheet' },
+      h('div', { class: 'cs-grab' }),
+      h('button', { class: 'nv-close', 'aria-label': 'Close', onclick: close }, icon('x', 20)), body);
+    const wrap = h('div', { class: 'nv-wrap', onclick: (e) => { if (e.target === wrap) close(); } }, sheetEl);
+    document.body.append(wrap);
+
+    const action = (ic, label, fn, on = false) => h('button', { class: 'cs-action' + (on ? ' on' : ''), onclick: fn },
+      h('span', { class: 'cs-action-ic' }, icon(ic, 22)), h('span', {}, label));
+    const section = (title, ...kids) => h('section', { class: 'cs-section' }, h('h4', {}, title), ...kids);
+    const row = (ic, label, right, fn, danger) => h(fn ? 'button' : 'div', { class: 'cs-row' + (danger ? ' danger' : ''), onclick: fn || null },
+      h('span', { class: 'cs-row-ic' }, icon(ic, 20)), h('span', { class: 'grow' }, label), right || null);
+
+    function draw() {
+      const actions = h('div', { class: 'cs-actions' });
+      if (!conv.is_group && peer) {
+        actions.append(action('user', 'Profile', () => { close(); go('#/u/' + peer.username); }));
+        if (canCall()) {
+          actions.append(action('phone', 'Audio', () => { close(); startCall(peer, convId, false); }));
+          actions.append(action('video', 'Video', () => { close(); startCall(peer, convId, true); }));
+        }
+      } else actions.append(action('users', 'Add people', () => addPeople()));
+      actions.append(action(meRow.muted ? 'bellOff' : 'bell', meRow.muted ? 'Unmute' : 'Mute', async () => { await setMuted(!meRow.muted); draw(); }, meRow.muted));
+      actions.append(action(meRow.is_locked ? 'unlock' : 'lock', meRow.is_locked ? 'Unlock' : 'Lock', async () => { await setLocked(!meRow.is_locked); if (!meRow.is_locked) draw(); }, meRow.is_locked));
+
+      const themes = [['default', 'Default'], ['midnight', 'Midnight'], ['forest', 'Forest'], ['sand', 'Sand'], ['rose', 'Rose']];
+      const curTheme = meRow.theme || state.me.dm_theme;
+      const themeRow = h('div', { class: 'cs-themes' }, themes.map(([k, label]) =>
+        h('button', { class: 'cs-theme theme-' + k + (curTheme === k ? ' on' : ''), onclick: async () => { await setLook({ theme: k }); draw(); } },
+          h('span', { class: 'cs-swatch' }, h('i', { class: 'a' }), h('i', { class: 'b' })), h('span', { class: 'small' }, label))));
+      const fonts = [['system', 'Default'], ['serif', 'Serif'], ['mono', 'Mono'], ['rounded', 'Rounded']];
+      const curFont = meRow.font || state.me.dm_font;
+      const fontRow = h('div', { class: 'cs-fonts' }, fonts.map(([k, label]) =>
+        h('button', { class: 'cs-font font-' + k + (curFont === k ? ' on' : ''), onclick: async () => { await setLook({ font: k }); draw(); } }, h('span', { class: 'bubble' }, 'Aa'), h('span', { class: 'small' }, label))));
+      const media = h('div', { class: 'cs-media' }, h('div', { class: 'spinner' }));
+
+      body.replaceChildren(
+        h('div', { class: 'cs-head' },
+          conv.is_group ? h('div', { class: 'av empty group', style: 'width:84px;height:84px' }, icon('users', 36)) : avatar(peer?.avatar_path, 84),
+          h('div', { class: 'cs-name' }, conv.is_group ? (conv.title || name) : (peer?.full_name || peer?.username || name)),
+          h('div', { class: 'muted small' }, conv.is_group ? `${members.length} members` : '@' + (peer?.username || '')),
+          conv.is_group ? renameGroup() : null),
+        actions,
+        section('Appearance', h('div', { class: 'small muted' }, 'Only changes how this chat looks for you.'), themeRow, fontRow,
+          (meRow.theme || meRow.font) ? h('button', { class: 'link-btn small', onclick: async () => { await setLook({ theme: null, font: null }); draw(); } }, 'Use my default look') : null),
+        section('Photos and videos', media),
+        conv.is_group ? section(`Members (${members.length})`, h('div', { class: 'list' }, members.map(m => h('a', { href: '#/u/' + m.profiles.username, onclick: close },
+          userRow(m.profiles, m.user_id === conv.created_by ? h('span', { class: 'muted small' }, 'Creator') : m.status === 'request' ? h('span', { class: 'muted small' }, 'Invited') : null))))) : null,
+        section('Privacy',
+          row('lock', meRow.is_locked ? 'Unlock chat' : 'Lock chat', h('span', { class: 'muted small' }, meRow.is_locked ? 'Hidden behind PIN' : 'Hide behind PIN'), async () => { await setLocked(!meRow.is_locked); if (!meRow.is_locked) draw(); }),
+          row(meRow.muted ? 'bellOff' : 'bell', 'Mute notifications', h('input', { type: 'checkbox', class: 'switch', checked: meRow.muted, onclick: (e) => e.stopPropagation(), onchange: async (e) => { await setMuted(e.target.checked); draw(); } }))),
+        section('', row('trash', conv.is_group ? 'Leave group' : 'Delete chat', null, () => { close(); leave(); }, true)));
+      loadMedia(media, close);
+    }
+    function renameGroup() {
+      const inp = h('input', { class: 'input cs-rename', maxlength: 60, placeholder: 'Group name' }); inp.value = conv.title || '';
+      const save = h('button', { class: 'btn ghost small' }, 'Rename');
+      save.onclick = async () => {
+        const { error } = await sb.from('conversations').update({ title: inp.value.trim() || null }).eq('id', convId);
         if (error) return fail(error);
-        e.target.disabled = true; e.target.textContent = 'Added';
-        byId.set(u.id, u); others.push({ user_id: u.id, status: 'request', seen_at: null, profiles: u });
-      } }, 'Add'))));
-    };
-    modal('Group info', [
-      h('div', { class: 'row gap-s' }, nameIn, saveName),
-      h('h4', {}, `Members (${members.length})`),
-      h('div', { class: 'list' }, members.map(m => h('a', { href: '#/u/' + m.profiles.username, onclick: () => document.querySelector('.modal-wrap')?.remove() },
-        userRow(m.profiles, m.status === 'request' ? h('span', { class: 'muted small' }, 'Invited') : null)))),
-      h('h4', {}, 'Add people'), addIn, addRes,
-    ]);
+        conv.title = inp.value.trim() || null; titleEl.firstChild.textContent = conv.title || name; toast('Group renamed'); draw();
+      };
+      return h('div', { class: 'row gap-s cs-rename-row' }, inp, save);
+    }
+    function addPeople() {
+      const addIn = h('input', { type: 'search', class: 'input', placeholder: 'Search people' });
+      const addRes = h('div', { class: 'list' });
+      modal('Add people', [addIn, addRes]);
+      addIn.oninput = async () => {
+        const users = (await searchUsers(addIn.value)).filter(u => !byId.has(u.id));
+        await signUrls(users.map(u => u.avatar_path));
+        addRes.replaceChildren(...users.map(u => userRow(u, h('button', { class: 'btn primary small', onclick: async (e) => {
+          const { error } = await sb.rpc('add_group_members', { p_conv: convId, p_members: [u.id] });
+          if (error) return fail(error);
+          e.target.disabled = true; e.target.textContent = 'Added';
+          byId.set(u.id, u); members.push({ user_id: u.id, status: 'request', seen_at: null, profiles: u });
+          others.push({ user_id: u.id, status: 'request', seen_at: null, profiles: u }); draw();
+        } }, 'Add'))));
+      };
+    }
+    async function loadMedia(box, closeSheet) {
+      const { data, error } = await sb.from('messages').select('id,media_path,media_type').eq('conversation_id', convId)
+        .in('media_type', ['image', 'video']).order('created_at', { ascending: false }).limit(30);
+      if (error) return fail(error);
+      if (!data.length) { box.replaceChildren(h('p', { class: 'muted small' }, 'Photos and videos you send here will show up here.')); return; }
+      const get = await signUrls(data.map(m => m.media_path));
+      box.replaceChildren(...data.map(m => {
+        const el = m.media_type === 'video' ? h('video', { src: get(m.media_path) + '#t=0.1', muted: true, preload: 'metadata' }) : h('img', { src: get(m.media_path), alt: '', loading: 'lazy' });
+        return h('button', { class: 'cs-tile', onclick: () => {
+          closeSheet();
+          modal('', m.media_type === 'video' ? h('video', { src: get(m.media_path), controls: true, autoplay: true, playsinline: true, class: 'full-img' }) : h('img', { src: get(m.media_path), class: 'full-img' }), { wide: true });
+        } }, el, m.media_type === 'video' ? h('span', { class: 'tile-ic' }, icon('play', 14)) : null);
+      }));
+    }
+    draw();
   }
 }

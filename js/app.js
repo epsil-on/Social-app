@@ -3,6 +3,7 @@ import { sb, state, h, icon, go, toast, fail, modal, busy, debounce, avatar, APP
 import { viewFeed, viewPost, viewReels } from './feed.js';
 import { viewNoteComposer } from './notes.js';
 import { viewCreateMedia, openCreateMenu } from './create.js';
+import { initCalls, stopCalls } from './calls.js';
 import { viewInbox, viewChat, unlockLocked } from './dm.js';
 import { viewProfile, viewEdit, viewSearch, viewNotifications, viewSettings, viewPeriod } from './profile.js';
 
@@ -107,7 +108,7 @@ export const refreshBadges = debounce(async () => {
     sb.rpc('get_inbox'),
     sb.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', state.me.id).eq('is_read', false),
   ]);
-  const dm = (inbox || []).filter(c => c.my_status === 'accepted' && !c.is_locked && c.unread_count > 0).length;
+  const dm = (inbox || []).filter(c => c.my_status === 'accepted' && !c.is_locked && !c.is_muted && c.unread_count > 0).length;
   const req = (inbox || []).some(c => c.my_status === 'request' && !c.is_locked);
   shell.dmBadge.hidden = !dm && !req;
   shell.dmBadge.textContent = dm ? String(dm) : '';
@@ -123,10 +124,10 @@ function startGlobalRealtime() {
       refreshBadges();
       if (m.sender_id === state.me.id || location.hash === '#/c/' + m.conversation_id && !document.hidden) return;
       if (!state.me.notif_messages || !('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
-      const { data: mem } = await sb.from('conversation_members').select('is_locked,status').eq('conversation_id', m.conversation_id).eq('user_id', state.me.id).maybeSingle();
-      if (!mem || mem.is_locked || mem.status !== 'accepted') return;
+      const { data: mem } = await sb.from('conversation_members').select('is_locked,status,muted').eq('conversation_id', m.conversation_id).eq('user_id', state.me.id).maybeSingle();
+      if (!mem || mem.is_locked || mem.muted || mem.status !== 'accepted') return;
       const { data: s } = await sb.from('profiles').select('username').eq('id', m.sender_id).maybeSingle();
-      const n = new Notification(s?.username || APP_NAME, { body: m.body || 'Sent an attachment', tag: m.conversation_id });
+      const n = new Notification(s?.username || APP_NAME, { body: m.body || (m.call_id ? 'Call' : 'Sent an attachment'), tag: m.conversation_id });
       n.onclick = () => { window.focus(); go('#/c/' + m.conversation_id); n.close(); };
     })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: 'user_id=eq.' + state.me.id }, () => refreshBadges())
@@ -190,6 +191,7 @@ async function onSession(session) {
     booted = null; state.me = null; state.lockUnlocked = false; shell = null;
     cleanups.forEach(fn => { try { fn(); } catch {} }); cleanups = [];
     if (globalChannel) { sb.removeChannel(globalChannel); globalChannel = null; }
+    stopCalls();
     authScreen();
     return;
   }
@@ -200,6 +202,7 @@ async function onSession(session) {
     document.body.className = '';
     buildShell();
     startGlobalRealtime();
+    initCalls();
     refreshBadges();
     render();
   } catch (e) { booted = null; fail(e); await sb.auth.signOut(); }
