@@ -84,10 +84,8 @@ export async function viewInbox(root, cleanups, locked = false) {
 
   let tab = 'all', convs = [];
   const tabs = h('div', { class: 'tabs' });
-  const search = h('input', { type: 'search', class: 'input', placeholder: 'Search chats' });
   const list = h('div', { class: 'conv-list' }, h('div', { class: 'spinner' }));
-  root.append(h('div', { class: 'pad-x' }, search), tabs, list);
-  search.oninput = draw;
+  root.append(tabs, list);
 
   function draw() {
     const base = convs.filter(c => c.is_locked === locked);
@@ -96,8 +94,7 @@ export async function viewInbox(root, cleanups, locked = false) {
     const defs = [['all', 'All', acc], ['unread', 'Unread', acc.filter(c => c.unread_count)], ['groups', 'Groups', acc.filter(c => c.is_group)], ['requests', 'Requests', reqs]];
     tabs.replaceChildren(...defs.map(([k, label, arr]) => h('button', { class: 'tab' + (tab === k ? ' on' : ''), onclick: () => { tab = k; draw(); } },
       label, (k === 'requests' || k === 'unread') && arr.length ? h('span', { class: 'count' }, String(arr.length)) : null)));
-    const q = search.value.trim().toLowerCase();
-    const rows = defs.find(d => d[0] === tab)[2].filter(c => !q || convName(c).toLowerCase().includes(q));
+    const rows = defs.find(d => d[0] === tab)[2];
     list.replaceChildren(...(rows.length ? rows.map(convRow) : [h('p', { class: 'muted center pad' },
       tab === 'requests' ? 'No message requests. Messages from people who don\'t follow you appear here.' :
       tab === 'unread' ? 'You\'re all caught up.' : tab === 'groups' ? 'No groups yet. Tap the group icon to create one.' :
