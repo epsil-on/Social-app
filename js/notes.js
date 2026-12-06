@@ -103,17 +103,15 @@ function noteSheet(n, { cf, children }) {
 function noteStage(n, profile) {
   const label = n.body ? n.body
     : n.audio_path ? (n.audio_title || 'Audio') : n.location_name ? n.location_name : 'Photo';
-  const cloudIcon = n.body ? null : icon(n.audio_path ? (n.audio_title === 'Voice note' ? 'mic' : 'music') : n.location_name ? 'pin' : 'camera', 16);
-  return h('div', { class: 'nv-stage' },
-    h('div', { class: 'thought nv-cloud' + (n.audience === 'close_friends' ? ' cf' : '') },
-      h('p', { class: 'nv-cloud-text' + (n.body && n.body.length > 34 ? ' long' : '') }, cloudIcon, label),
-      h('i', { class: 'dot1' }), h('i', { class: 'dot2' })),
-    h('div', { class: 'nv-avatar' + (n.audience === 'close_friends' ? ' cf' : '') }, avatar(profile.avatar_path, 92)),
-    n.image_path ? h('div', { class: 'nv-polaroid' }, mediaEl({ path: n.image_path, type: 'image' }, { cls: 'nv-photo' })) : null,
+  const ovalIcon = n.body ? null : icon(n.audio_path ? (n.audio_title === 'Voice note' ? 'mic' : 'music') : n.location_name ? 'pin' : 'camera', 14);
+  return h('div', { class: 'nv-stage' + (profile ? '' : ' mine') },
+    h('div', { class: 'nv-oval' }, h('p', { class: 'nv-oval-text' }, ovalIcon, label)),
+    profile ? avatar(profile.avatar_path, 76) : null,
+    n.image_path ? mediaEl({ path: n.image_path, type: 'image' }, { cls: 'nv-photo' }) : null,
     n.audio_path ? h('div', { class: 'nv-audio' },
       n.body ? h('span', { class: 'nv-audio-title' }, icon(n.audio_title === 'Voice note' ? 'mic' : 'music', 14), n.audio_title || 'Audio') : null,
       notePlayer(n.audio_path, { isPath: true })) : null,
-    n.location_name ? h('span', { class: 'nv-loc' }, icon('pin', 14), n.location_name) : null);
+    n.location_name && n.body ? h('span', { class: 'nv-loc' }, icon('pin', 14), n.location_name) : null);
 }
 
 // ---------- someone else's note: react + reply ----------
@@ -169,7 +167,7 @@ export async function openMyNote(n, onChange) {
     h('div', { class: 'nv-head' }, h('strong', {}, 'Your note'),
       h('span', { class: 'muted small' }, `${timeAgo(n.created_at)} · ${hours}h left`),
       n.audience === 'close_friends' ? h('span', { class: 'cf-tag' }, icon('star', 11), 'Close friends') : null),
-    noteStage(n, state.me),
+    noteStage(n, null),
     h('div', { class: 'nv-actions' },
       h('div', { class: 'nv-section-title' }, 'Reactions'), people,
       h('div', { class: 'nv-buttons' },
