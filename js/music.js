@@ -1,5 +1,5 @@
 // Music: search bar and the most popular artists right now (live charts from Deezer's public catalog).
-import { h, icon, debounce } from './core.js';
+import { h, icon, go, debounce, compact } from './core.js';
 
 // Deezer's public API has no CORS headers, so it is read through JSONP.
 function deezer(path, params = {}) {
@@ -38,7 +38,7 @@ async function popularArtists() {
 }
 
 function artistCircle(a) {
-  return h('div', { class: 'mu-artist', title: a.name },
+  return h('button', { class: 'mu-artist', title: a.name, onclick: () => go('#/music/artist/' + a.id) },
     h('img', { src: a.picture_medium, alt: a.name, loading: 'lazy', referrerpolicy: 'no-referrer' }),
     h('span', {}, a.name));
 }
@@ -77,4 +77,75 @@ export async function viewMusic(root, cleanups) {
   }, 300);
   input.addEventListener('input', search);
   clearBtn.onclick = (e) => { e.preventDefault(); input.value = ''; search(); input.focus(); };
+}
+
+// ---------- artist page: audience and popular songs with 30-second previews ----------
+const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+export async function viewArtist(root, cleanups, id) {
+  const audio = new Audio();
+  audio.preload = 'none';
+  let playing = null;   // { btn, row }
+  cleanups.push(() => { audio.pause(); audio.src = ''; });
+
+  const head = h('header', { class: 'page-head mu-head' },
+    h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/music') }, icon('back', 26)),
+    h('span', { class: 'grow' }));
+  const body = h('div', { class: 'mu-artist-page' }, h('div', { class: 'spinner' }));
+  root.append(head, body);
+
+  let artist, top;
+  try {
+    [artist, top] = await Promise.all([deezer('artist/' + id), deezer(`artist/${id}/top`, { limit: 20 })]);
+  } catch (e) {
+    body.replaceChildren(h('p', { class: 'muted center pad' }, e.message));
+    return;
+  }
+  const tracks = (top.data || []);
+  const fans = artist.nb_fan || 0;
+
+  const stop = () => {
+    audio.pause();
+    if (playing) { playing.row.classList.remove('playing'); playing.btn.replaceChildren(icon('play', 18)); playing.btn.setAttribute('aria-label', 'Play preview'); }
+    playing = null;
+  };
+  audio.addEventListener('ended', stop);
+  audio.addEventListener('timeupdate', () => {
+    if (playing && audio.duration) playing.row.style.setProperty('--p', (audio.currentTime / audio.duration).toFixed(3));
+  });
+
+  const rows = tracks.map((t, i) => {
+    const btn = h('button', { class: 'mu-play', 'aria-label': 'Play preview', disabled: !t.preview }, icon('play', 18));
+    const row = h('div', { class: 'mu-track' },
+      h('span', { class: 'mu-rank' }, String(i + 1)),
+      h('img', { src: t.album?.cover_small || '', alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }),
+      h('div', { class: 'mu-track-text' },
+        h('strong', {}, t.title_short || t.title),
+        h('span', { class: 'muted small' }, t.explicit_lyrics ? h('span', { class: 'mu-e', title: 'Explicit' }, 'E') : null, (t.album?.title || '') + ' · ' + mmss(t.duration || 0))),
+      btn);
+    btn.onclick = () => {
+      if (playing?.btn === btn) {
+        if (audio.paused) { audio.play(); btn.replaceChildren(icon('pause', 18)); } else { audio.pause(); btn.replaceChildren(icon('play', 18)); }
+        return;
+      }
+      stop();
+      audio.src = t.preview;
+      audio.play().catch(() => {});
+      playing = { btn, row };
+      row.classList.add('playing'); row.style.setProperty('--p', '0');
+      btn.replaceChildren(icon('pause', 18)); btn.setAttribute('aria-label', 'Pause preview');
+    };
+    return row;
+  });
+
+  body.replaceChildren(
+    h('div', { class: 'mu-hero' },
+      h('img', { class: 'mu-hero-pic', src: artist.picture_xl || artist.picture_big, alt: artist.name, referrerpolicy: 'no-referrer' }),
+      h('h1', { class: 'mu-hero-name' }, artist.name),
+      h('p', { class: 'mu-listeners' }, h('strong', {}, fans.toLocaleString()), ' fans'),
+      h('p', { class: 'muted small' }, `${compact(fans)} people follow ${artist.name} on Deezer · ${artist.nb_album || 0} albums`)),
+    h('hr', { class: 'mu-line' }),
+    h('h3', { class: 'mu-title' }, 'Popular'),
+    rows.length ? h('div', { class: 'mu-tracks' }, ...rows) : h('p', { class: 'muted' }, 'No songs found.'),
+    h('p', { class: 'muted small center mu-note' }, 'Song previews are 30 seconds, provided by Deezer.'));
 }
