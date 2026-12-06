@@ -170,6 +170,7 @@ const fileName = (t) => `${(t.creator || 'Unknown').replace(/[^\p{L}\p{N} ._-]/g
 
 function freeMusic(cleanups) {
   let genre = '', page = 1, loading = false, done = false, seq = 0;
+  let perArtist = new Map(), seenIds = new Set();
   const audio = new Audio(); audio.preload = 'none';
   let current = null;   // { t, row, btn }
   cleanups.push(() => { audio.pause(); audio.src = ''; });
@@ -250,10 +251,17 @@ function freeMusic(cleanups) {
       const data = await openverse(genre, page);
       if (my !== seq) return;
       spin.remove();
-      const items = (data.results || []).filter(t => t.url && FREE_LICENSES.split(',').includes(t.license));
+      // Mix it up: at most two songs per artist in a list
+      const items = (data.results || []).filter(t => {
+        if (!t.url || !FREE_LICENSES.split(',').includes(t.license) || seenIds.has(t.id)) return false;
+        const k = (t.creator || '').toLowerCase(); const n = perArtist.get(k) || 0;
+        if (n >= 2) return false;
+        perArtist.set(k, n + 1); seenIds.add(t.id); return true;
+      });
       list.append(...items.map(row));
       page++;
       done = page > (data.page_count || 1) || !data.results?.length;
+      if (!items.length && !done) { loading = false; return more(); }
       if (!list.children.length) list.append(h('p', { class: 'muted center pad' }, 'No free songs found here yet.'));
     } catch (e) {
       spin.remove();
@@ -261,7 +269,7 @@ function freeMusic(cleanups) {
       done = true;
     } finally { loading = false; }
   }
-  function reset() { seq++; page = 1; done = false; loading = false; list.replaceChildren(); more(); }
+  function reset() { seq++; page = 1; done = false; loading = false; perArtist = new Map(); seenIds = new Set(); list.replaceChildren(); more(); }
 
   const io = new IntersectionObserver(e => { if (e[0].isIntersecting) more(); }, { rootMargin: '600px' });
   io.observe(sentinel);
