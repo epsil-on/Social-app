@@ -180,6 +180,12 @@ body.chat-mode .main{padding-bottom:0}
 .reel-paused svg{fill:rgba(255,255,255,.85);filter:drop-shadow(0 2px 10px rgba(0,0,0,.4))}
 .reel.paused .reel-paused{opacity:1}
 .reel-info{position:absolute;left:14px;right:68px;bottom:20px;display:flex;flex-direction:column;gap:8px;text-shadow:0 1px 3px rgba(0,0,0,.6);z-index:2}
+.reel-who{min-width:0}
+.reel-who strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reel-follow{flex:none;padding:5px 13px;border-radius:9px;border:1.5px solid rgba(255,255,255,.9);color:#fff;font-size:13px;font-weight:700;background:rgba(0,0,0,.12);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);text-shadow:none;transition:background .2s,color .2s}
+.reel-follow.on{border-color:rgba(255,255,255,.45);color:rgba(255,255,255,.9)}
+.reel-follow:active{transform:scale(.95)}
+.reel-follow:disabled{opacity:.6}
 .reel-caption{margin:0;max-height:2.8em;overflow:hidden;line-height:1.4;cursor:pointer}
 .reel-caption.open{max-height:40vh;overflow-y:auto}
 .reel::after{content:"";position:absolute;left:0;right:0;bottom:0;height:40%;background:linear-gradient(transparent,rgba(0,0,0,.45));pointer-events:none}

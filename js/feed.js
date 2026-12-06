@@ -419,9 +419,50 @@ function reelCard(p, ctx) {
     h('div', { class: 'reel-side' }, dotsBtn, likeBtn, commentBtn, repostBtn, shareBtn, saveBtn, feedbackBtn),
     muteBtn,
     h('div', { class: 'reel-info' },
-      h('a', { href: '#/u/' + p.username, class: 'row gap-s' }, avatar(p.avatar_path, 32), h('strong', {}, p.username)),
+      h('div', { class: 'row gap-s reel-who' },
+        h('a', { href: '#/u/' + p.username, class: 'row gap-s' }, avatar(p.avatar_path, 32), h('strong', {}, p.username)),
+        reelFollowBtn(p, ctx)),
       p.caption ? captionEl : null));
   return card;
+}
+
+// Follow button next to the creator's name, kept in sync across all their reels on screen
+function reelFollowBtn(p, ctx) {
+  if (p.author_id === state.me.id) return null;
+  ctx.follow = ctx.follow || new Map();
+  const btn = h('button', { class: 'reel-follow', 'data-author': p.author_id, hidden: true });
+  const paintAll = (st) => ctx.list.querySelectorAll(`.reel-follow[data-author="${p.author_id}"]`).forEach(b => paint(b, st));
+  function paint(b, st) {
+    b.dataset.state = st || '';
+    b.hidden = st === 'accepted' && !b.dataset.justFollowed;
+    b.textContent = st === 'accepted' ? 'Following' : st === 'pending' ? 'Requested' : 'Follow';
+    b.classList.toggle('on', !!st);
+  }
+  if (!ctx.follow.has(p.author_id)) {
+    ctx.follow.set(p.author_id, sb.from('follows').select('status').eq('follower_id', state.me.id).eq('following_id', p.author_id).maybeSingle()
+      .then(({ data }) => data?.status || null));
+  }
+  ctx.follow.get(p.author_id).then(st => paint(btn, st));
+  btn.onclick = async (e) => {
+    e.stopPropagation();
+    const st = btn.dataset.state;
+    btn.disabled = true;
+    if (st) {
+      if (st === 'accepted' && !await confirmDialog(`Unfollow ${p.username}?`, 'Unfollow')) { btn.disabled = false; return; }
+      const { error } = await sb.from('follows').delete().eq('follower_id', state.me.id).eq('following_id', p.author_id);
+      btn.disabled = false;
+      if (error) return fail(error);
+      ctx.follow.set(p.author_id, Promise.resolve(null)); paintAll(null);
+    } else {
+      const { data, error } = await sb.from('follows').insert({ follower_id: state.me.id, following_id: p.author_id }).select('status').single();
+      btn.disabled = false;
+      if (error) return fail(error);
+      ctx.list.querySelectorAll(`.reel-follow[data-author="${p.author_id}"]`).forEach(b => { b.dataset.justFollowed = '1'; });
+      ctx.follow.set(p.author_id, Promise.resolve(data.status)); paintAll(data.status);
+      toast(data.status === 'pending' ? 'Follow request sent' : 'Following ' + p.username);
+    }
+  };
+  return btn;
 }
 
 async function openReelComments(p, countBtn) {
