@@ -49,7 +49,7 @@ export async function viewMusic(root, cleanups) {
   const bar = h('label', { class: 'mu-search' }, icon('search', 20), input, clearBtn);
   const results = h('div', { class: 'mu-results', hidden: true });
   const row = h('div', { class: 'mu-row' }, ...Array.from({ length: 6 }, () => h('div', { class: 'mu-artist skel' }, h('i'), h('b'))));
-  const popular = h('section', { class: 'mu-popular' }, h('h3', { class: 'mu-title' }, 'Popular artists'), row);
+  const popular = h('section', { class: 'mu-popular', 'aria-label': 'Popular artists' }, row);
   root.append(h('div', { class: 'music' }, bar, h('hr', { class: 'mu-line' }), results, popular, h('hr', { class: 'mu-line' })));
 
   popularArtists().then(list => {
