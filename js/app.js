@@ -2,9 +2,14 @@
 import { sb, state, h, icon, go, toast, fail, modal, busy, debounce, avatar, APP_NAME } from './core.js';
 import { viewFeed, viewPost, viewReels, openFeedMenu } from './feed.js';
 import { viewNoteComposer } from './notes.js';
-import { viewCreateMedia, openCreateMenu } from './create.js';
+import { viewCreateMedia } from './create.js';
 import { initCalls, stopCalls } from './calls.js';
 import { rememberCurrent } from './accounts.js';
+
+// Closet: empty page for now, content comes next
+function viewCloset(root) {
+  root.append(h('header', { class: 'page-head closet-head' }, h('strong', { class: 'grow center' }, 'Closet')));
+}
 import { viewInbox, viewChat, unlockLocked } from './dm.js';
 import { viewProfile, viewEdit, viewSearch, viewNotifications, viewSettings, viewPeriod } from './profile.js';
 
@@ -88,7 +93,7 @@ function buildShell() {
   const nav = h('nav', { class: 'bottom-nav' },
     h('a', { href: '#/', 'data-r': 'home', 'aria-label': 'Home' }, icon('home', 26)),
     h('a', { href: '#/reels', 'data-r': 'reels', 'aria-label': 'Reels' }, icon('reels', 26)),
-    h('button', { 'data-r': 'create', 'aria-label': 'Create', onclick: openCreateMenu }, icon('plus', 26)),
+    h('a', { href: '#/closet', 'data-r': 'closet', 'aria-label': 'Closet' }, icon('hanger', 28)),
     h('a', { href: '#/inbox', 'data-r': 'inbox', class: 'rel', 'aria-label': 'Messages' }, icon('send', 25), dmBadge),
     h('a', { href: '#/u/' + state.me.username, 'data-r': 'me', 'aria-label': 'Profile' }, navAv));
   const main = h('main', { class: 'main' });
@@ -151,6 +156,7 @@ const routes = [
   [/^#\/c\/([0-9a-f-]{36})$/, viewChat, 'inbox'],
   [/^#\/u\/([a-z0-9._]{1,30})$/i, viewProfile, 'profile'],
   [/^#\/p\/([0-9a-f-]{36})$/, viewPost, 'home'],
+  [/^#\/closet$/, viewCloset, 'closet'],
   [/^#\/search$/, viewSearch, 'search'],
   [/^#\/notifications$/, viewNotifications, 'notif'],
   [/^#\/settings$/, viewSettings, 'me'],
