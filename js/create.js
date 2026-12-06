@@ -990,7 +990,7 @@ function storyEditor(screen, cleanups, file, back) {
       if (error) throw error;
       music?.audio.pause();
       toast(audience === 'close_friends' ? 'Shared with close friends' : 'Added to your story');
-      go('#/');
+      go('#/feed');
     } catch (e) {
       if (uploaded.length) sb.storage.from('media').remove(uploaded);
       setBusy(null); fail(e);

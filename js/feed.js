@@ -180,7 +180,7 @@ export async function viewFeed(root, cleanups, scope) {
       h('div', { class: 'grow' }, h('strong', {}, f.label), h('div', { class: 'small' }, f.desc + ' · posts and reels')),
       scope === 'favorites' ? h('button', { class: 'feed-banner-btn', onclick: () => manageFavorites().then(() => go(location.hash)) }, 'Edit') : null,
       scope === 'close' ? h('button', { class: 'feed-banner-btn', onclick: async () => { const m = await import('./create.js'); await m.manageCloseFriends(); go(location.hash); } }, 'Edit') : null,
-      h('button', { class: 'feed-banner-x', 'aria-label': 'Back to Following', onclick: () => go('#/') }, icon('x', 16))), list);
+      h('button', { class: 'feed-banner-x', 'aria-label': 'Back to Following', onclick: () => go('#/feed') }, icon('x', 16))), list);
     const empty = {
       favorites: ['No posts from favorites yet', 'Star people from their profile, or tap Edit to choose your favorites.'],
       close: ['No posts from close friends yet', 'Add people to your close friends list with Edit.'],
@@ -209,7 +209,7 @@ export function openFeedMenu() {
   const close = () => wrap.remove();
   const item = (key) => {
     const f = FEEDS[key];
-    return h('button', { class: 'fm-item ' + key + (current === key ? ' on' : ''), onclick: () => { close(); go(key === 'following' ? '#/' : '#/feed/' + key); } },
+    return h('button', { class: 'fm-item ' + key + (current === key ? ' on' : ''), onclick: () => { close(); go(key === 'following' ? '#/feed' : '#/feed/' + key); } },
       h('span', { class: 'fm-ic' }, icon(f.ic, 20)),
       h('div', { class: 'grow' }, h('strong', {}, f.label), h('div', { class: 'small muted' }, f.desc)),
       current === key ? icon('check', 18) : null);

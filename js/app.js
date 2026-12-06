@@ -87,7 +87,8 @@ function buildShell() {
   const navAv = h('span', { class: 'nav-av' });
   const top = h('header', { class: 'topbar' }, h('span', { class: 'grow' }), brand,
     h('a', { href: '#/search', class: 'icon-btn top-search', 'aria-label': 'Search' }, icon('search', 24)),
-    h('a', { href: '#/notifications', class: 'icon-btn rel', 'aria-label': 'Notifications' }, icon('bell', 24), notifBadge));
+    h('a', { href: '#/notifications', class: 'icon-btn rel', 'aria-label': 'Notifications' }, icon('bell', 24), notifBadge),
+    h('a', { href: '#/feed', class: 'icon-btn top-feed', 'aria-label': 'Stories, posts and reels', title: 'Feed' }, icon('arrowRight', 24)));
   const nav = h('nav', { class: 'bottom-nav' },
     h('a', { href: '#/', 'data-r': 'home', 'aria-label': 'Home' }, icon('home', 26)),
     h('a', { href: '#/music', 'data-r': 'music', 'aria-label': 'Music' }, icon('headphones', 27)),
@@ -144,8 +145,9 @@ function startGlobalRealtime() {
 
 // ---------- router ----------
 const routes = [
-  [/^#?\/?$/, viewFeed, 'home'],
-  [/^#\/feed\/(favorites|close|friends)$/, viewFeed, 'home'],
+  [/^#?\/?$/, () => {}, 'home'],
+  [/^#\/feed$/, viewFeed, 'feed'],
+  [/^#\/feed\/(favorites|close|friends)$/, viewFeed, 'feed'],
   [/^#\/reels$/, viewReels, 'inbox'],
   [/^#\/music$/, () => {}, 'music'],
   [/^#\/saved$/, viewSaved, 'me'],
