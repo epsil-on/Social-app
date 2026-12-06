@@ -86,11 +86,11 @@ function buildShell() {
   const dmBadge = h('span', { class: 'dot-badge count', hidden: true });
   const navAv = h('span', { class: 'nav-av' });
   const top = h('header', { class: 'topbar' }, h('span', { class: 'grow' }), brand,
-    h('a', { href: '#/search', class: 'icon-btn', 'aria-label': 'Search' }, icon('search', 24)),
+    h('a', { href: '#/search', class: 'icon-btn top-search', 'aria-label': 'Search' }, icon('search', 24)),
     h('a', { href: '#/notifications', class: 'icon-btn rel', 'aria-label': 'Notifications' }, icon('bell', 24), notifBadge));
   const nav = h('nav', { class: 'bottom-nav' },
     h('a', { href: '#/', 'data-r': 'home', 'aria-label': 'Home' }, icon('home', 26)),
-    h('a', { href: '#/listen', 'data-r': 'listen', 'aria-label': 'Listen' }, icon('headphones', 27)),
+    h('a', { href: '#/music', 'data-r': 'music', 'aria-label': 'Music' }, icon('headphones', 27)),
     h('a', { href: '#/closet', 'data-r': 'closet', 'aria-label': 'Closet' }, icon('hanger', 28)),
     h('a', { href: '#/inbox', 'data-r': 'inbox', class: 'rel', 'aria-label': 'Messages' }, icon('send', 25), dmBadge),
     h('a', { href: '#/u/' + state.me.username, 'data-r': 'me', 'aria-label': 'Profile' }, navAv));
@@ -147,7 +147,7 @@ const routes = [
   [/^#?\/?$/, viewFeed, 'home'],
   [/^#\/feed\/(favorites|close|friends)$/, viewFeed, 'home'],
   [/^#\/reels$/, viewReels, 'inbox'],
-  [/^#\/listen$/, () => {}, 'listen'],
+  [/^#\/music$/, () => {}, 'music'],
   [/^#\/saved$/, viewSaved, 'me'],
   [/^#\/calls$/, viewCallLog, 'inbox'],
   [/^#\/create\/note$/, viewNoteComposer, 'inbox'],
@@ -181,7 +181,8 @@ async function render() {
   if (hash.startsWith('#/u/') && match[1].toLowerCase() === state.me.username) key = 'me';
   shell.nav.querySelectorAll('[data-r]').forEach(a => a.classList.toggle('on', a.dataset.r === key));
   document.body.classList.toggle('in-dms', /^#\/(inbox|locked)/.test(hash));
-  document.body.classList.toggle('no-brand', /^#\/(notifications|search|settings)/.test(hash));
+  document.body.classList.toggle('no-brand', /^#\/(notifications|search|settings|music)/.test(hash));
+  document.body.classList.toggle('no-search', /^#\/(music|closet)/.test(hash));
   const main = h('div', { class: 'view' });
   shell.main.replaceChildren(main);
   shell.main.scrollTop = 0;
