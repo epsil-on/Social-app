@@ -526,24 +526,114 @@ body.note-mode .topbar{display:none}
 
 
 /* calls */
-.call{position:fixed;inset:0;z-index:110;background:#111318;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:calc(60px + env(safe-area-inset-top)) 20px calc(40px + env(safe-area-inset-bottom))}
+.call{position:fixed;inset:0;z-index:110;color:#fff;background:#0b0a14;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:calc(14px + env(safe-area-inset-top)) 18px calc(26px + env(safe-area-inset-bottom));overflow:hidden;opacity:0;transform:scale(1.04);transition:opacity .35s ease,transform .45s cubic-bezier(.2,.8,.2,1)}
+.call.in{opacity:1;transform:none}
+.call-bg{position:absolute;inset:-60px;background:#2a1748 center/cover no-repeat;filter:blur(46px) saturate(1.5) brightness(.75);transform:scale(1.15);animation:callDrift 18s ease-in-out infinite alternate}
+.call-aurora{position:absolute;inset:-30%;background:radial-gradient(40% 35% at 20% 25%,rgba(140,82,255,.55),transparent 70%),radial-gradient(35% 30% at 80% 20%,rgba(255,64,129,.45),transparent 70%),radial-gradient(45% 40% at 60% 85%,rgba(0,200,255,.35),transparent 70%);mix-blend-mode:screen;animation:callAurora 14s ease-in-out infinite alternate;opacity:.85}
+.call-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.35),rgba(0,0,0,0) 30%,rgba(0,0,0,0) 55%,rgba(0,0,0,.6))}
+@keyframes callDrift{to{transform:scale(1.3) translate(20px,-24px) rotate(4deg)}}
+@keyframes callAurora{0%{transform:rotate(0) scale(1)}50%{transform:rotate(25deg) scale(1.15)}100%{transform:rotate(-15deg) scale(1.05)}}
 .call-remote,.call-local{display:none}
-.call.video .call-remote{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
-.call.video.has-local .call-local{display:block;position:absolute;top:calc(16px + env(safe-area-inset-top));right:16px;width:104px;height:150px;object-fit:cover;border-radius:14px;border:2px solid rgba(255,255,255,.7);transform:scaleX(-1);z-index:2;background:#222}
-.call-local.back{transform:none}
-.call.cam-off .call-local{opacity:.2}
-.call-info{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
-.call.video.live .call-info{align-self:flex-start;flex-direction:row;gap:10px;background:rgba(0,0,0,.35);padding:6px 12px 6px 6px;border-radius:24px}
-.call.video.live .call-info .av{width:32px!important;height:32px!important}
-.call.video.live .call-name{font-size:15px}
-.call-name{font-size:24px;font-weight:700}
-.call-status{font-size:15px;color:#c7c7d1;font-variant-numeric:tabular-nums}
-.call-controls{position:relative;z-index:1;display:flex;gap:22px;justify-content:center}
-.call-btn{display:flex;flex-direction:column;align-items:center;gap:6px;color:#fff;font-size:12px}
-.call-btn .ic{width:62px;height:62px;border-radius:50%;background:rgba(255,255,255,.16);display:flex;align-items:center;justify-content:center}
-.call-btn.off .ic{background:#fff;color:#111}
-.call-btn.end .ic{background:#e5384f}
-.call-btn.accept .ic{background:#1f9d55}
+.call.video.live .call-remote{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000;animation:fadeIn .5s ease}
+.call.video.live.peer-cam-off .call-remote{opacity:0}
+.call.video.has-local .call-local{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);z-index:0;transition:top .5s cubic-bezier(.2,.8,.2,1),right .5s cubic-bezier(.2,.8,.2,1),width .5s cubic-bezier(.2,.8,.2,1),height .5s cubic-bezier(.2,.8,.2,1),border-radius .5s,transform .35s cubic-bezier(.2,.8,.2,1)}
+.call.video.has-local.ringing .call-local{opacity:.92}
+.call.video.has-local.live .call-local{inset:auto;top:calc(70px + env(safe-area-inset-top));right:16px;width:108px;height:156px;border-radius:18px;box-shadow:0 10px 30px rgba(0,0,0,.45);border:2px solid rgba(255,255,255,.55);z-index:3;cursor:grab;touch-action:none;transform:none}
+.call-local.back{scale:-1 1}
+.call-local.dragging{transition:none!important;cursor:grabbing}
+.call.cam-off .call-local{filter:brightness(.15)}
+@keyframes fadeIn{from{opacity:0}}
+.call-top,.call-hero,.call-bottom{position:relative;z-index:2}
+.call-top{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.call-top-btn{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;color:#fff;background:rgba(255,255,255,.12);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.call.incoming:not(.answered) .call-top-btn{visibility:hidden}
+.call-top-mid{display:flex;align-items:center;gap:8px}
+.call-secure{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;letter-spacing:.2px;color:rgba(255,255,255,.85);padding:5px 10px;border-radius:14px;background:rgba(255,255,255,.1);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.call-quality{display:none;align-items:flex-end;gap:2px;height:13px}
+.call.live .call-quality{display:flex}
+.call-quality i{width:3px;border-radius:2px;background:rgba(255,255,255,.3)}
+.call-quality i:nth-child(1){height:5px}.call-quality i:nth-child(2){height:9px}.call-quality i:nth-child(3){height:13px}
+.call-quality[data-level="1"] i:nth-child(1){background:#ff5a6e}
+.call-quality[data-level="2"] i:nth-child(-n+2){background:#ffc74d}
+.call-quality[data-level="3"] i{background:#3ee089}
+.call-hero{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;margin-top:-4vh;transition:transform .5s cubic-bezier(.2,.8,.2,1),opacity .4s}
+.call-av{position:relative;width:128px;height:128px;margin-bottom:14px}
+.call-av .av{position:relative;z-index:1;border:3px solid rgba(255,255,255,.85);box-shadow:0 12px 40px rgba(0,0,0,.4)}
+.call-av .ring{position:absolute;inset:0;border-radius:50%;border:2px solid rgba(255,255,255,.5);opacity:0}
+.call.ringing .call-av .ring{animation:callRipple 2.4s cubic-bezier(.2,.6,.3,1) infinite}
+.call.ringing .call-av .r2{animation-delay:.8s}.call.ringing .call-av .r3{animation-delay:1.6s}
+@keyframes callRipple{0%{transform:scale(1);opacity:.75}100%{transform:scale(2.1);opacity:0}}
+.call.incoming.ringing .call-av{animation:callBounce 1.3s ease-in-out infinite}
+@keyframes callBounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+.call-av .voice{position:absolute;inset:-8px;border-radius:50%;background:conic-gradient(from 0deg,#8c52ff,#ff4081,#00c8ff,#8c52ff);filter:blur(10px);opacity:calc(var(--them) * 1.6);transform:scale(calc(1 + var(--them) * .45));transition:opacity .08s,transform .08s;animation:spin 4s linear infinite}
+@keyframes spin{to{rotate:360deg}}
+.call-name{font-size:30px;font-weight:700;letter-spacing:-.3px;text-shadow:0 2px 16px rgba(0,0,0,.35)}
+.call-status{font-size:15px;color:rgba(255,255,255,.82);font-variant-numeric:tabular-nums;display:inline-flex;align-items:baseline;gap:2px;min-height:20px}
+.call-status.incoming-label{font-size:13px;text-transform:uppercase;letter-spacing:2.5px;font-weight:600;padding:5px 12px;border-radius:14px;background:rgba(255,255,255,.12)}
+.call-status .dots{display:inline-flex;gap:3px;margin-left:3px}
+.call-status .dots i{width:4px;height:4px;border-radius:50%;background:currentColor;animation:dot 1.2s infinite}
+.call-status .dots i:nth-child(2){animation-delay:.2s}.call-status .dots i:nth-child(3){animation-delay:.4s}
+@keyframes dot{0%,80%,100%{opacity:.2}40%{opacity:1}}
+.call-badges{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;min-height:0}
+.call-badge{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;padding:5px 11px;border-radius:14px;background:rgba(0,0,0,.35);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);animation:fadeIn .3s}
+.call-badge svg{fill:none}
+.call.video.live:not(.peer-cam-off) .call-hero{flex-direction:row;align-self:flex-start;gap:10px;margin-top:10px;padding:6px 14px 6px 6px;border-radius:30px;background:rgba(0,0,0,.32);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.call.video.live:not(.peer-cam-off) .call-av{width:38px;height:38px;margin:0}
+.call.video.live:not(.peer-cam-off) .call-av .av{width:38px!important;height:38px!important;border-width:2px}
+.call.video.live:not(.peer-cam-off) .call-av .voice{inset:-4px;filter:blur(5px)}
+.call.video.live:not(.peer-cam-off) .call-name{font-size:15px}
+.call.video.live:not(.peer-cam-off) .call-status{font-size:13px}
+.call.video.live:not(.peer-cam-off) .call-badges{position:absolute;top:100%;left:0;margin-top:8px}
+.call.held .call-av{filter:grayscale(.7) brightness(.8)}
+.call-bottom{width:100%;max-width:420px;display:flex;flex-direction:column;align-items:center;gap:22px;animation:callUp .5s cubic-bezier(.2,.8,.2,1)}
+@keyframes callUp{from{transform:translateY(30px);opacity:0}}
+.call-controls.grid{width:100%;display:grid;grid-template-columns:repeat(3,1fr);gap:16px 10px;padding:16px 12px;border-radius:28px;background:rgba(255,255,255,.09);backdrop-filter:blur(22px) saturate(1.4);-webkit-backdrop-filter:blur(22px) saturate(1.4);border:1px solid rgba(255,255,255,.12)}
+.call-controls.grid.n2,.call-controls.grid.n4{grid-template-columns:repeat(2,1fr)}
+.call-controls.grid.n4{grid-template-columns:repeat(4,1fr)}
+.call-btn{display:flex;flex-direction:column;align-items:center;gap:7px;color:#fff;font-size:12px;font-weight:500}
+.cb-ic{width:60px;height:60px;border-radius:50%;background:rgba(255,255,255,.14);display:grid;place-items:center;transition:background .2s,color .2s,transform .15s}
+.cb-ic.sm{width:52px;height:52px}
+.call-btn:active .cb-ic,.call-quick-btn:active .cb-ic{transform:scale(.9)}
+.call-btn.on .cb-ic{background:#fff;color:#16121f}
+.cb-label{opacity:.9;white-space:nowrap}
+.call-end{width:72px;height:72px;border-radius:50%;display:grid;place-items:center;color:#fff;background:linear-gradient(145deg,#ff5a6e,#e0243e);box-shadow:0 10px 30px rgba(224,36,62,.5);transition:transform .15s}
+.call-end:active{transform:scale(.92)}
+.call-end svg{fill:none}
+.call-quick{display:flex;justify-content:space-between;width:100%;padding:0 18px}
+.call-quick-btn{display:flex;flex-direction:column;align-items:center;gap:7px;color:#fff;font-size:12.5px;font-weight:500}
+.call-quick-btn .cb-ic{backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.call-quick-btn.decline .cb-ic{background:linear-gradient(145deg,#ff5a6e,#e0243e);box-shadow:0 8px 24px rgba(224,36,62,.4)}
+.slide-track{position:relative;width:100%;height:76px;border-radius:40px;background:rgba(255,255,255,.12);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border:1px solid rgba(255,255,255,.18);overflow:hidden;display:flex;align-items:center;justify-content:center;user-select:none;-webkit-user-select:none}
+.slide-fill{position:absolute;left:0;top:0;bottom:0;width:64px;border-radius:40px;background:linear-gradient(90deg,rgba(62,224,137,.0),rgba(62,224,137,.45))}
+.slide-track:not(.dragging) .slide-fill,.slide-track:not(.dragging) .slide-knob{transition:transform .45s cubic-bezier(.3,1.5,.5,1),width .45s cubic-bezier(.3,1.5,.5,1)}
+.slide-label{position:relative;font-size:17px;font-weight:600;letter-spacing:.3px;padding-left:44px;background:linear-gradient(90deg,rgba(255,255,255,.35) 0%,rgba(255,255,255,.35) 40%,#fff 50%,rgba(255,255,255,.35) 60%,rgba(255,255,255,.35) 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shimmer 2.4s linear infinite}
+@keyframes shimmer{from{background-position:100% 0}to{background-position:-150% 0}}
+.slide-arrows{position:absolute;right:22px;display:flex;opacity:.45;animation:nudge 1.6s ease-in-out infinite}
+.slide-arrows .ic+.ic{margin-left:-10px}
+@keyframes nudge{50%{transform:translateX(5px);opacity:.8}}
+.slide-knob{position:absolute;left:6px;top:6px;width:64px;height:64px;border-radius:50%;display:grid;place-items:center;color:#fff;background:linear-gradient(145deg,#4cf09a,#16b866);box-shadow:0 6px 22px rgba(22,184,102,.55);cursor:grab;touch-action:none;outline:none;animation:knobPulse 1.6s ease-in-out infinite}
+.slide-knob:focus-visible{box-shadow:0 0 0 3px #fff,0 6px 22px rgba(22,184,102,.55)}
+.slide-track.dragging .slide-knob{cursor:grabbing;animation:none}
+.slide-track.done .slide-knob{animation:none}
+.slide-knob svg{fill:none}
+@keyframes knobPulse{0%,100%{box-shadow:0 6px 22px rgba(22,184,102,.55),0 0 0 0 rgba(76,240,154,.6)}50%{box-shadow:0 6px 22px rgba(22,184,102,.55),0 0 0 12px rgba(76,240,154,0)}}
+.call.incoming.ringing .slide-knob .ic{animation:wiggle 1.6s ease-in-out infinite}
+@keyframes wiggle{0%,60%,100%{rotate:0}65%{rotate:-14deg}72%{rotate:14deg}79%{rotate:-10deg}86%{rotate:8deg}}
+.call.over .call-hero{transform:translateY(4vh)}
+.call.over .call-av .av{filter:grayscale(.6)}
+.call-pill{display:none}
+.call.mini{inset:auto;left:50%;top:calc(8px + env(safe-area-inset-top));width:min(92vw,360px);height:auto;padding:0;border-radius:30px;transform:translateX(-50%);box-shadow:0 12px 40px rgba(0,0,0,.4);opacity:1}
+.call.mini>:not(.call-bg):not(.call-aurora):not(.call-pill):not(.call-remote):not(.call-shade){display:none!important}
+.call.mini .call-remote{opacity:.35}
+.call.mini .call-pill{display:flex;align-items:center;gap:10px;width:100%;padding:8px 14px 8px 8px;color:#fff;position:relative;z-index:2;text-align:left}
+.call-pill-text{flex:1;min-width:0;display:flex;flex-direction:column;font-size:12.5px;line-height:1.25}
+.call-pill-text strong{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.call-pill-text span{opacity:.85;font-variant-numeric:tabular-nums}
+.call-pill-eq{display:flex;align-items:center;gap:3px;height:20px}
+.call-pill-eq i{width:3px;border-radius:2px;background:#3ee089;height:calc(4px + var(--them,0) * 22px);transition:height .08s}
+.call-pill-eq i:nth-child(2){height:calc(4px + var(--them,0) * 34px)}.call-pill-eq i:nth-child(3){height:calc(4px + var(--them,0) * 28px)}
+.call.weak .call-secure{color:#ffc74d}
+@media (prefers-reduced-motion:reduce){.call-bg,.call-aurora,.call-av .voice,.slide-label,.slide-arrows,.slide-knob,.call.incoming.ringing .call-av,.call.incoming.ringing .slide-knob .ic{animation:none!important}}
 /* call entries in chat */
 .bubble.call-bubble{padding:8px 10px}
 .call-entry{display:flex;align-items:center;gap:10px;white-space:normal}
