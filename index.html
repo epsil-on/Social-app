@@ -93,10 +93,9 @@ textarea.input{resize:vertical}
 .brand-small{position:absolute;left:50%;transform:translateX(-50%);font-family:"Dancing Script","Brush Script MT",cursive;font-size:32px;font-weight:700;line-height:1;user-select:none;-webkit-user-select:none;padding:4px 8px}
 .topbar{position:sticky}
 .main{padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 8px)}
-.reels-fab{position:fixed;z-index:25;right:max(18px,calc((100vw - 520px) / 2 + 18px));bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 18px);width:58px;height:58px;border-radius:50%;display:grid;place-items:center;color:#fff;background:#111;box-shadow:0 8px 24px rgba(0,0,0,.28);transition:transform .15s;animation:fabIn .35s cubic-bezier(.2,.8,.2,1)}
+.reels-fab{position:fixed;z-index:25;right:max(18px,calc((100vw - 520px) / 2 + 18px));bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 18px);width:58px;height:58px;border-radius:50%;display:grid;place-items:center;color:#111;background:#e6e6e9;box-shadow:0 6px 18px rgba(0,0,0,.16);transition:transform .15s;animation:fabIn .35s cubic-bezier(.2,.8,.2,1)}
 .reels-fab .ic{margin-left:3px}
 .reels-fab:active{transform:scale(.92)}
-@media (prefers-color-scheme:dark){.reels-fab{background:#fff;color:#111}}
 @keyframes fabIn{from{transform:scale(.4);opacity:0}}
 .bottom-nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:520px;height:calc(var(--nav-h) + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);display:flex;justify-content:space-around;align-items:center;background:var(--bg);border-top:1px solid var(--line);z-index:30}
 .bottom-nav a{padding:10px 14px;color:var(--muted);position:relative}
