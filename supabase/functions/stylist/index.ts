@@ -1,0 +1,142 @@
+// AI fashion advisor: looks at the user's closet photos once, then builds daily outfits
+// that fit their style profile. Requires the ANTHROPIC_API_KEY secret.
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+
+const MODEL = Deno.env.get('STYLIST_MODEL') || 'claude-haiku-5-5';
+const MAX_GENERATIONS_PER_DAY = 8;
+const DESCRIBE_PER_CALL = 12;
+
+async function claude(key: string, system: string, content: unknown[], maxTokens = 1500): Promise<string> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, system, messages: [{ role: 'user', content }] }),
+    });
+    if (r.ok) {
+      const data = await r.json();
+      return (data.content || []).filter((c: { type: string }) => c.type === 'text').map((c: { text: string }) => c.text).join('');
+    }
+    if (r.status === 429 || r.status >= 500) { await new Promise((res) => setTimeout(res, 1500)); continue; }
+    throw new Error(`AI request failed (${r.status}): ${(await r.text()).slice(0, 200)}`);
+  }
+  throw new Error('AI service is busy, try again in a moment');
+}
+function parseJson(text: string) {
+  const start = text.indexOf('{'), end = text.lastIndexOf('}');
+  if (start < 0 || end < start) throw new Error('AI returned no JSON');
+  return JSON.parse(text.slice(start, end + 1));
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+  try {
+    const url = Deno.env.get('SUPABASE_URL')!;
+    const anon = Deno.env.get('SUPABASE_ANON_KEY')!;
+    const service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const auth = req.headers.get('Authorization') || '';
+    const userClient = createClient(url, anon, { global: { headers: { Authorization: auth } } });
+    const { data: { user } } = await userClient.auth.getUser();
+    if (!user) return json({ error: 'not_signed_in' }, 401);
+
+    const body = await req.json().catch(() => ({}));
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(body.day) ? body.day : new Date().toISOString().slice(0, 10);
+    const force = !!body.force;
+    const admin = createClient(url, service);
+
+    // Cached outfits for the day
+    const { data: cached } = await admin.from('closet_suggestions').select('*').eq('user_id', user.id).eq('day', day).maybeSingle();
+    if (cached && !force) return json({ outfits: cached.outfits, cached: true, generations: cached.generations });
+    if (cached && cached.generations >= MAX_GENERATIONS_PER_DAY) return json({ error: 'limit', message: 'You have reached today\'s limit of new ideas. Try again tomorrow.' }, 429);
+
+    const key = Deno.env.get('ANTHROPIC_API_KEY');
+    if (!key) return json({ error: 'not_configured', message: 'The AI stylist is not connected yet.' }, 503);
+
+    const [{ data: profile }, { data: priv }, { data: items, error: itemsErr }] = await Promise.all([
+      admin.from('style_profiles').select('*').eq('user_id', user.id).maybeSingle(),
+      admin.from('user_private').select('gender').eq('user_id', user.id).maybeSingle(),
+      admin.from('closet_items').select('id,category,name,image_path,ai_desc').eq('owner_id', user.id).order('created_at', { ascending: false }).limit(150),
+    ]);
+    if (itemsErr) throw itemsErr;
+    if (!profile) return json({ error: 'no_profile', message: 'Fill in your style profile first.' }, 400);
+    const wearable = (items || []).filter((i) => ['top', 'bottom', 'dress'].includes(i.category));
+    if (!wearable.length) return json({ error: 'no_items', message: 'Add some shirts, pants or dresses first.' }, 400);
+
+    // 1) Describe items the AI has not seen yet (photo -> colour, style, formality)
+    const missing = (items || []).filter((i) => !i.ai_desc).slice(0, DESCRIBE_PER_CALL);
+    await Promise.all(missing.map(async (i) => {
+      const { data: signed } = await admin.storage.from('media').createSignedUrl(i.image_path, 600);
+      if (!signed?.signedUrl) return;
+      try {
+        const text = await claude(key,
+          'You describe single clothing items for a personal stylist. Reply with JSON only.',
+          [{ type: 'image', source: { type: 'url', url: signed.signedUrl } },
+           { type: 'text', text: `The owner labelled this item as "${i.category}"${i.name ? ` named "${i.name}"` : ''}. Return JSON: {"main_color": string, "colors": string[], "pattern": string, "material": string, "style": string[], "formality": "casual"|"smart casual"|"formal"|"sport", "season": string[], "description": string (max 15 words)}` }],
+          400);
+        const desc = parseJson(text);
+        await admin.from('closet_items').update({ ai_desc: desc }).eq('id', i.id).eq('owner_id', user.id);
+        i.ai_desc = desc;
+      } catch (_) { /* skip this item, it will be retried next time */ }
+    }));
+
+    // 2) Notes about the person's look from their optional photo (once per photo)
+    if (profile.photo_path && !profile.ai_notes) {
+      const { data: signed } = await admin.storage.from('media').createSignedUrl(profile.photo_path, 600);
+      if (signed?.signedUrl) {
+        try {
+          const notes = await claude(key,
+            'You are a personal stylist. Describe only what matters for choosing clothes colours and cuts. No judgments about attractiveness or weight. Max 60 words, plain text.',
+            [{ type: 'image', source: { type: 'url', url: signed.signedUrl } }, { type: 'text', text: 'Describe hair colour, skin undertone, contrast level and overall colouring for outfit advice.' }], 200);
+          profile.ai_notes = notes.trim().slice(0, 600);
+          await admin.from('style_profiles').update({ ai_notes: profile.ai_notes }).eq('user_id', user.id);
+        } catch (_) { /* optional */ }
+      }
+    }
+
+    // 3) Build outfits from what they own
+    const catalog = (items || []).map((i) => ({ id: i.id, type: i.category, name: i.name || undefined, ...(i.ai_desc || {}) }));
+    const person = {
+      gender: priv?.gender || 'not given', height_cm: profile.height_cm, weight_kg: Number(profile.weight_kg),
+      preferred_styles: profile.styles, vibe: profile.vibes, hair_color: profile.hair_color, eye_color: profile.eye_color,
+      skin_tone: profile.skin_tone, body_shape: profile.body_shape, preferred_fit: profile.fit,
+      favorite_colors: profile.fav_colors, colors_to_avoid: profile.avoid_colors, photo_notes: profile.ai_notes || undefined,
+    };
+    const dateLabel = new Date(day + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', month: 'long', day: 'numeric' });
+    const avoid = force && cached ? `Avoid repeating these earlier combinations: ${JSON.stringify((cached.outfits || []).map((o: { item_ids: string[] }) => o.item_ids))}.` : '';
+    const text = await claude(key,
+      'You are a warm, practical personal fashion advisor. You only use clothes the person owns. Reply with JSON only.',
+      [{ type: 'text', text:
+`Person: ${JSON.stringify(person)}
+Their closet: ${JSON.stringify(catalog)}
+Today is ${dateLabel}.
+Create up to 6 different outfits for today using only item ids from the closet.
+Rules: each outfit has either one "dress" or one "top" plus one "bottom"; add at most one "outerwear", one "shoes", and up to two of "accessory"/"bag" when they fit. Respect preferred styles, vibe and fit, flatter their colouring and body shape, use favourite colours and avoid the colours to avoid. Order from best to good. ${avoid}
+Return JSON: {"outfits":[{"title": string (max 4 words), "item_ids": string[], "why": string (max 25 words, friendly, second person)}]}` }],
+      1500);
+    const parsed = parseJson(text);
+    const byId = new Map((items || []).map((i) => [i.id, i]));
+    const outfits = (parsed.outfits || []).map((o: { title?: string; item_ids?: string[]; why?: string }) => {
+      const ids = [...new Set((o.item_ids || []).filter((id) => byId.has(id)))];
+      const cats = ids.map((id) => byId.get(id)!.category);
+      const valid = cats.includes('dress') || (cats.includes('top') && cats.includes('bottom'));
+      return valid ? { title: String(o.title || 'Outfit').slice(0, 40), item_ids: ids, why: String(o.why || '').slice(0, 200) } : null;
+    }).filter(Boolean).slice(0, 6);
+    if (!outfits.length) return json({ error: 'no_outfits', message: 'The stylist could not build an outfit from your closet yet. Add more items.' }, 422);
+
+    const generations = (cached?.generations || 0) + 1;
+    await admin.from('closet_suggestions').upsert({ user_id: user.id, day, outfits, generations, created_at: new Date().toISOString() });
+    return json({ outfits, cached: false, generations });
+  } catch (e) {
+    console.error(e);
+    return json({ error: 'failed', message: e instanceof Error ? e.message : 'Something went wrong' }, 500);
+  }
+});

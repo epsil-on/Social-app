@@ -1029,3 +1029,74 @@ create policy "own closet delete" on public.closet_items for delete to authentic
 revoke update on public.closet_items from authenticated, anon;
 grant update (category, name) on public.closet_items to authenticated;
 create trigger closet_server_time before insert on public.closet_items for each row execute function public.force_server_times();
+
+-- =========================================================
+-- AI STYLIST: style profile, item descriptions, daily suggestions
+-- Server code: supabase/functions/stylist (needs ANTHROPIC_API_KEY secret)
+-- =========================================================
+create table public.style_profiles (
+  user_id uuid primary key default auth.uid() references public.profiles on delete cascade,
+  height_cm int not null check (height_cm between 100 and 250),
+  weight_kg numeric(5,1) not null check (weight_kg between 25 and 300),
+  styles text[] not null default '{}' check (cardinality(styles) <= 8),
+  vibes text[] not null default '{}' check (cardinality(vibes) <= 8),
+  hair_color text check (char_length(hair_color) <= 30),
+  eye_color text check (char_length(eye_color) <= 30),
+  skin_tone text check (char_length(skin_tone) <= 30),
+  body_shape text check (char_length(body_shape) <= 30),
+  fit text check (char_length(fit) <= 30),
+  fav_colors text[] not null default '{}' check (cardinality(fav_colors) <= 12),
+  avoid_colors text[] not null default '{}' check (cardinality(avoid_colors) <= 12),
+  photo_path text,
+  ai_notes text,
+  updated_at timestamptz not null default now(),
+  constraint style_photo_own check (photo_path is null or photo_path like user_id::text || '/%')
+);
+alter table public.style_profiles enable row level security;
+create policy "own style profile read" on public.style_profiles for select to authenticated using (user_id = auth.uid());
+create policy "own style profile create" on public.style_profiles for insert to authenticated with check (user_id = auth.uid());
+create policy "own style profile edit" on public.style_profiles for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy "own style profile delete" on public.style_profiles for delete to authenticated using (user_id = auth.uid());
+revoke update on public.style_profiles from authenticated, anon;
+grant update (height_cm, weight_kg, styles, vibes, hair_color, eye_color, skin_tone, body_shape, fit, fav_colors, avoid_colors, photo_path)
+  on public.style_profiles to authenticated;
+create or replace function public.style_profiles_touch() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  new.updated_at := now();
+  if tg_op = 'INSERT' then new.ai_notes := null;
+  elsif new.photo_path is distinct from old.photo_path then new.ai_notes := null;
+  end if;
+  return new;
+end $$;
+revoke execute on function public.style_profiles_touch() from public, anon, authenticated;
+create trigger style_profiles_touch before insert or update on public.style_profiles for each row execute function public.style_profiles_touch();
+alter table public.closet_items add column ai_desc jsonb;
+create table public.closet_suggestions (
+  user_id uuid not null references public.profiles on delete cascade,
+  day date not null,
+  outfits jsonb not null,
+  generations int not null default 1,
+  created_at timestamptz not null default now(),
+  primary key (user_id, day)
+);
+alter table public.closet_suggestions enable row level security;
+create policy "own suggestions" on public.closet_suggestions for select to authenticated using (user_id = auth.uid());
+create or replace function public.closet_changed() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from closet_suggestions where user_id = coalesce(new.owner_id, old.owner_id) and day >= current_date - 1;
+  return coalesce(new, old);
+end $$;
+revoke execute on function public.closet_changed() from public, anon, authenticated;
+create trigger closet_items_changed after insert or delete or update of category on public.closet_items
+  for each row execute function public.closet_changed();
+create or replace function public.style_changed() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from closet_suggestions where user_id = new.user_id and day >= current_date - 1;
+  return new;
+end $$;
+revoke execute on function public.style_changed() from public, anon, authenticated;
+create trigger style_profiles_changed after insert or update on public.style_profiles
+  for each row execute function public.style_changed();

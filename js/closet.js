@@ -45,29 +45,64 @@ const BARS = [['all', 'All'], ['shoes', 'Shoes', ['shoes']], ['shirts', 'Shirts'
 
 export async function viewCloset(root) {
   const circles = h('div', { class: 'sugg-row' });
+  const status = h('div', { class: 'ai-status-wrap' });
+  const refreshBtn = h('button', { class: 'icon-btn', 'aria-label': 'New ideas', title: 'New ideas', hidden: true }, icon('refresh', 22));
   const bars = h('div', { class: 'closet-cats' });
   const card = h('div', { class: 'pick-card' }, h('div', { class: 'spinner' }));
   root.append(
-    h('header', { class: 'page-head closet-head' }, h('strong', { class: 'grow center' }, 'Closet')),
+    h('header', { class: 'page-head closet-head' },
+      h('button', { class: 'icon-btn', 'aria-label': 'Style profile', title: 'Style profile', onclick: () => go('#/closet/profile') }, icon('dotsV', 24)),
+      h('strong', { class: 'grow center' }, 'Closet'),
+      refreshBtn),
     h('div', { class: 'closet-page' },
       h('h2', { class: 'todays-pick' }, "Today's pick"),
       h('p', { class: 'muted small center' }, new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })),
-      circles, bars, card,
+      circles, status, bars, card,
       h('div', { class: 'closet-bars' },
         h('button', { class: 'closet-bar', onclick: () => go('#/closet/all') }, icon('hanger', 22), 'Closet'),
         h('button', { class: 'closet-bar primary', onclick: addItemChoice }, icon('add', 22), 'Add item'))));
 
-  const items = await loadItems();
-  const outfits = suggestions(items);
-  let sel = 0, bar = 'all';
+  const [items, { data: sp }] = await Promise.all([loadItems(), sb.from('style_profiles').select('user_id').eq('user_id', state.me.id).maybeSingle()]);
+  let outfits = [], ai = false, sel = 0, bar = 'all';
   const get = await signUrls(items.map(i => i.image_path));
+  const byId = new Map(items.map(i => [i.id, i]));
+  const hasWearable = items.some(i => ['top', 'bottom', 'dress'].includes(i.category));
+  const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+  async function askStylist(force = false) {
+    status.replaceChildren(h('div', { class: 'ai-status working' }, h('span', { class: 'ai-dot' }), force ? 'Your stylist is thinking of new ideas...' : 'Your stylist is picking today\'s outfits...'));
+    refreshBtn.disabled = true;
+    const { data, error } = await sb.functions.invoke('stylist', { body: { day: localDay(), force } });
+    refreshBtn.disabled = false;
+    let res = data;
+    if (error) res = await error.context?.json?.().catch(() => null) || { error: 'failed', message: error.message };
+    if (res?.outfits?.length) {
+      outfits = res.outfits.map(o => ({ title: o.title, why: o.why, items: o.item_ids.map(id => byId.get(id)).filter(Boolean) })).filter(o => o.items.length);
+      ai = true; sel = 0; bar = 'all';
+      status.replaceChildren(h('div', { class: 'ai-status' }, icon('star', 14), 'Picked by your AI stylist'));
+      refreshBtn.hidden = false;
+      draw();
+      return;
+    }
+    // Stylist unavailable: keep the simple daily mix and say why
+    status.replaceChildren(h('div', { class: 'ai-status muted' }, res?.message || 'The AI stylist is not available right now.'));
+    if (res?.error === 'limit') refreshBtn.hidden = true;
+  }
+  refreshBtn.onclick = () => askStylist(true);
+
+  outfits = suggestions(items).map(o => ({ title: null, why: null, items: o }));
+  if (!sp) {
+    status.replaceChildren(h('button', { class: 'ai-setup', onclick: () => go('#/closet/profile') }, icon('star', 16),
+      h('span', {}, h('strong', {}, 'Meet your AI stylist'), h('span', { class: 'small' }, 'Tap the three dots and fill in your style profile')), icon('back', 16, 'flip')));
+  } else if (hasWearable) askStylist(false);
 
   function drawCircles() {
     if (!outfits.length) {
       circles.replaceChildren(...Array.from({ length: 6 }, () => h('div', { class: 'sugg empty' }, icon('shirtHanger', 28))));
       return;
     }
-    circles.replaceChildren(...outfits.map((o, k) => {
+    circles.replaceChildren(...outfits.map((oo, k) => {
+      const o = oo.items;
       const main = o.find(i => ['dress', 'top'].includes(i.category)) || o[0];
       const second = o.find(i => i !== main && ['bottom', 'shoes', 'outerwear'].includes(i.category));
       return h('button', { class: 'sugg' + (k === sel ? ' on' : ''), 'aria-label': 'Outfit ' + (k + 1), onclick: () => { sel = k; bar = 'all'; draw(); } },
@@ -80,7 +115,8 @@ export async function viewCloset(root) {
   }
   function drawCard() {
     if (bar === 'all') {
-      const outfit = outfits[sel];
+      const chosen = outfits[sel];
+      const outfit = chosen?.items;
       if (!outfit) {
         card.replaceChildren(h('div', { class: 'pick-empty' }, icon('hanger', 40),
           h('strong', {}, items.length ? 'Add shirts, pants or dresses' : 'Your closet is empty'),
@@ -88,9 +124,11 @@ export async function viewCloset(root) {
             : 'Add photos of your clothes and you will get outfit suggestions here every day.')));
         return;
       }
-      card.replaceChildren(h('div', { class: 'pick-grid n' + outfit.length }, outfit.map(i =>
-        h('figure', { class: 'pick-item' }, h('img', { src: get(i.image_path), alt: i.name || catLabel(i.category) }),
-          h('figcaption', { class: 'small' }, i.name || catLabel(i.category))))));
+      card.replaceChildren(h('div', { class: 'col gap w100' },
+        chosen.title ? h('div', { class: 'outfit-head' }, h('strong', {}, chosen.title), chosen.why ? h('p', { class: 'small muted' }, chosen.why) : null) : null,
+        h('div', { class: 'pick-grid n' + outfit.length }, outfit.map(i =>
+          h('figure', { class: 'pick-item' }, h('img', { src: get(i.image_path), alt: i.name || catLabel(i.category) }),
+            h('figcaption', { class: 'small' }, i.name || catLabel(i.category)))))));
       return;
     }
     const cats = BARS.find(b => b[0] === bar)[2];
@@ -220,4 +258,127 @@ export async function viewClosetAll(root) {
   }
   items = await loadItems();
   draw();
+}
+
+// ---------- style profile (the AI stylist's info about you) ----------
+const STYLES = ['Casual', 'Classic', 'Streetwear', 'Sporty', 'Elegant', 'Minimalist', 'Bohemian', 'Modest', 'Vintage', 'Business'];
+const VIBES = ['Calm', 'Bold', 'Romantic', 'Edgy', 'Fresh', 'Cozy', 'Playful', 'Confident'];
+const HAIR = ['Black', 'Dark brown', 'Light brown', 'Blonde', 'Red', 'Auburn', 'Gray', 'Dyed'];
+const EYES = ['Dark brown', 'Brown', 'Hazel', 'Green', 'Blue', 'Gray'];
+const SKIN = ['Fair', 'Light', 'Medium', 'Olive', 'Tan', 'Deep'];
+const SHAPES = ['Rectangle', 'Triangle', 'Inverted triangle', 'Hourglass', 'Oval'];
+const FITS = ['Slim', 'Regular', 'Relaxed', 'Oversized'];
+const COLORS = [['Black', '#111'], ['White', '#fff'], ['Gray', '#9ca3af'], ['Beige', '#d6c3a5'], ['Brown', '#7a4a2a'], ['Navy', '#1e3a8a'],
+  ['Blue', '#3b82f6'], ['Green', '#16a34a'], ['Olive', '#6b7a2a'], ['Red', '#dc2626'], ['Pink', '#ec4899'], ['Purple', '#8b5cf6'],
+  ['Yellow', '#facc15'], ['Orange', '#f97316']];
+
+export async function viewStyleProfile(root) {
+  const [{ data: sp, error }, { data: priv }] = await Promise.all([
+    sb.from('style_profiles').select('*').eq('user_id', state.me.id).maybeSingle(),
+    sb.from('user_private').select('gender').eq('user_id', state.me.id).maybeSingle(),
+  ]);
+  if (error) return fail(error);
+  const v = { styles: [], vibes: [], fav_colors: [], avoid_colors: [], ...(sp || {}) };
+  let newPhoto = null, removePhoto = false;
+
+  const height = h('input', { class: 'input', type: 'number', inputmode: 'numeric', min: 100, max: 250, placeholder: 'cm' });
+  const weight = h('input', { class: 'input', type: 'number', inputmode: 'decimal', min: 25, max: 300, step: 0.5, placeholder: 'kg' });
+  if (sp) { height.value = sp.height_cm; weight.value = sp.weight_kg; }
+
+  const chips = (options, key, multi = true, max = 8) => {
+    const box = h('div', { class: 'cat-chips' });
+    const draw = () => box.replaceChildren(...options.map(o => {
+      const on = multi ? v[key].includes(o) : v[key] === o;
+      return h('button', { type: 'button', class: 'cat-chip' + (on ? ' on' : ''), onclick: () => {
+        if (multi) { v[key] = on ? v[key].filter(x => x !== o) : (v[key].length < max ? [...v[key], o] : v[key]); }
+        else v[key] = on ? null : o;
+        draw();
+      } }, o);
+    }));
+    draw();
+    return box;
+  };
+  const colorChips = (key, other) => {
+    const box = h('div', { class: 'color-chips' });
+    const draw = () => box.replaceChildren(...COLORS.map(([name, hex]) => {
+      const on = v[key].includes(name), blocked = v[other].includes(name);
+      return h('button', { type: 'button', class: 'color-chip' + (on ? ' on' : ''), disabled: blocked, title: name, 'aria-label': name, onclick: () => {
+        v[key] = on ? v[key].filter(x => x !== name) : [...v[key], name]; draw(); otherDraws[other]?.();
+      } }, h('i', { style: `background:${hex}` }), h('span', {}, name));
+    }));
+    otherDraws[key] = draw; draw();
+    return box;
+  };
+  const otherDraws = {};
+
+  const photoBox = h('div', { class: 'sp-photo' });
+  const gallery = h('input', { type: 'file', accept: 'image/*', class: 'hidden' });
+  gallery.onchange = () => { const f = gallery.files[0]; gallery.value = ''; if (f && kindOf(f) === 'image') { newPhoto = f; removePhoto = false; drawPhoto(); } };
+  async function drawPhoto() {
+    let src = '';
+    if (newPhoto) src = URL.createObjectURL(newPhoto);
+    else if (v.photo_path && !removePhoto) src = (await signUrls([v.photo_path]))(v.photo_path);
+    photoBox.replaceChildren(
+      h('div', { class: 'sp-photo-img' + (src ? '' : ' empty') }, src ? h('img', { src, alt: '' }) : icon('user', 34)),
+      h('div', { class: 'col gap-s' },
+        h('strong', {}, 'Your photo (optional)'),
+        h('span', { class: 'small muted' }, 'Helps the stylist match colours to your hair and skin. Only you and the stylist see it.'),
+        h('div', { class: 'row gap-s wrap' },
+          h('button', { type: 'button', class: 'btn ghost small', onclick: async () => {
+            const f = await openCamera('photo'); if (!f) return;
+            newPhoto = f.cameraFilter && f.cameraFilter !== 'normal' ? await filteredPhoto(f, f.cameraFilter) : f; removePhoto = false; drawPhoto();
+          } }, icon('camera', 16), ' Take'),
+          h('button', { type: 'button', class: 'btn ghost small', onclick: () => gallery.click() }, icon('image', 16), ' Choose'),
+          (src ? h('button', { type: 'button', class: 'btn ghost small danger-text', onclick: () => { newPhoto = null; removePhoto = true; drawPhoto(); } }, 'Remove') : null))));
+  }
+  drawPhoto();
+
+  const save = h('button', { class: 'btn primary block' }, sp ? 'Save' : 'Save and meet your stylist');
+  save.onclick = async () => {
+    const hcm = parseInt(height.value, 10), wkg = parseFloat(weight.value);
+    if (!(hcm >= 100 && hcm <= 250)) return toast('Enter your height in cm (100 to 250)', 'error');
+    if (!(wkg >= 25 && wkg <= 300)) return toast('Enter your weight in kg (25 to 300)', 'error');
+    let uploaded = null;
+    try {
+      busy(save, true, 'Saving...');
+      const row = { height_cm: hcm, weight_kg: wkg, styles: v.styles, vibes: v.vibes, hair_color: v.hair_color || null,
+        eye_color: v.eye_color || null, skin_tone: v.skin_tone || null, body_shape: v.body_shape || null, fit: v.fit || null,
+        fav_colors: v.fav_colors, avoid_colors: v.avoid_colors };
+      if (newPhoto) { uploaded = await uploadFile(newPhoto); row.photo_path = uploaded; }
+      else if (removePhoto) row.photo_path = null;
+      const { error: err } = sp
+        ? await sb.from('style_profiles').update(row).eq('user_id', state.me.id)
+        : await sb.from('style_profiles').insert(row);
+      if (err) throw err;
+      if ((newPhoto || removePhoto) && sp?.photo_path) sb.storage.from('media').remove([sp.photo_path]);
+      toast('Style profile saved');
+      go('#/closet');
+    } catch (e) {
+      if (uploaded) sb.storage.from('media').remove([uploaded]);
+      busy(save, false); fail(e);
+    }
+  };
+
+  const section = (title, sub, ...kids) => h('section', { class: 'sp-section' }, h('h3', {}, title), sub ? h('p', { class: 'small muted' }, sub) : null, ...kids);
+  root.append(
+    h('header', { class: 'page-head' },
+      h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => go('#/closet') }, icon('back', 26)),
+      h('strong', { class: 'grow center' }, 'Style profile'), h('span', { style: 'width:38px' })),
+    h('div', { class: 'sp' },
+      h('p', { class: 'muted small center' }, 'Your AI stylist uses this to pick outfits from your closet. It stays private.'),
+      section('Body', 'Required', h('div', { class: 'row gap' },
+        h('label', { class: 'field grow' }, h('span', {}, 'Height (cm)'), height),
+        h('label', { class: 'field grow' }, h('span', {}, 'Weight (kg)'), weight)),
+        h('p', { class: 'small muted' }, priv?.gender ? `Gender: ${priv.gender === 'female' ? 'Female' : 'Male'} (from Edit profile)` : 'Tip: set your gender in Edit profile for better suggestions.')),
+      section('Preferred style', 'Pick as many as you like', chips(STYLES, 'styles')),
+      section('Vibe', 'How you want to feel', chips(VIBES, 'vibes')),
+      section('Hair colour', null, chips(HAIR, 'hair_color', false)),
+      section('Eye colour', null, chips(EYES, 'eye_color', false)),
+      section('Skin tone', null, chips(SKIN, 'skin_tone', false)),
+      section('Body shape', 'Optional', chips(SHAPES, 'body_shape', false)),
+      section('Fit you like', null, chips(FITS, 'fit', false)),
+      section('Colours you love', null, colorChips('fav_colors', 'avoid_colors')),
+      section('Colours to avoid', null, colorChips('avoid_colors', 'fav_colors')),
+      section('Photo', null, photoBox, gallery),
+      save));
 }

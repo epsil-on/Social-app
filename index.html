@@ -712,6 +712,35 @@ body.in-dms .brand-caret{display:none}
 .closet-tile-label{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .item-detail-img{width:100%;max-height:50vh;object-fit:contain;border-radius:12px;background:var(--bg2)}
 
+
+/* AI stylist + style profile */
+.ai-status-wrap{display:flex;justify-content:center;min-height:6px}
+.ai-status{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:#7b3fe4;padding:4px 10px;border-radius:12px;background:rgba(123,63,228,.08);text-align:center}
+.ai-status.muted{color:var(--muted);background:var(--bg2);font-weight:500}
+.ai-status svg{fill:currentColor}
+.ai-status.working{color:var(--fg);background:var(--bg2)}
+.ai-dot{width:8px;height:8px;border-radius:50%;background:#7b3fe4;animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.3}}
+.ai-setup{display:flex;align-items:center;gap:10px;width:100%;padding:12px 14px;border-radius:16px;color:#fff;text-align:left;background:linear-gradient(135deg,#7b3fe4,#e0245e);margin-top:6px}
+.ai-setup span{display:flex;flex-direction:column}
+.ai-setup svg{fill:#fff}
+.outfit-head{text-align:center;padding:2px 4px 4px}
+.outfit-head strong{font-size:16px}
+.w100{width:100%}
+.sp{display:flex;flex-direction:column;gap:12px;padding:12px 16px 28px;max-width:520px;margin:0 auto}
+.sp-section{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:16px;background:var(--bg2)}
+.sp-section h3{font-size:15px}
+.sp-section .cat-chip{background:var(--bg)}
+.sp-section .cat-chip.on{background:var(--fg)}
+.color-chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:8px}
+.color-chip{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11.5px;font-weight:600;padding:6px 2px;border-radius:12px;border:2px solid transparent}
+.color-chip i{width:30px;height:30px;border-radius:50%;border:1px solid rgba(0,0,0,.15)}
+.color-chip.on{border-color:var(--fg);background:var(--bg)}
+.color-chip:disabled{opacity:.25}
+.sp-photo{display:flex;gap:14px;align-items:center}
+.sp-photo-img{flex:none;width:84px;height:112px;border-radius:14px;overflow:hidden;background:var(--bg);display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.sp-photo-img img{width:100%;height:100%;object-fit:cover}
+
 /* notifications */
 .notif{display:flex;align-items:center;gap:12px;padding:10px 0}
 .notif.unread p{font-weight:500}
