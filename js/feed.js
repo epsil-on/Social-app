@@ -379,7 +379,6 @@ function reelCard(p, ctx) {
     if (error) { p.liked = was; p.like_count += was ? 1 : -1; paint(); fail(error); }
   }
   async function toggleRepost() {
-    if (p.author_id === state.me.id) return toast('You cannot repost your own reel');
     const was = !!p.reposted;
     p.reposted = !was; p.repost_count = (p.repost_count || 0) + (was ? -1 : 1); paint(); pop(repostBtn);
     const { error } = was ? await sb.from('reposts').delete().eq('post_id', p.id).eq('user_id', state.me.id)

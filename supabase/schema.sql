@@ -1229,3 +1229,8 @@ language sql stable set search_path to 'public' as $$
 $$;
 revoke execute on function public.feed_posts from anon, public;
 grant execute on function public.feed_posts to authenticated;
+
+-- Reposting your own reel is allowed (no notification is sent to yourself)
+drop policy "repost as self" on public.reposts;
+create policy "repost as self" on public.reposts for insert to authenticated
+  with check (user_id = auth.uid() and exists (select 1 from posts p where p.id = post_id));
