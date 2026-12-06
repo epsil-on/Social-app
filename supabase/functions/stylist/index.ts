@@ -13,6 +13,7 @@ const json = (body: unknown, status = 200) =>
 const MODEL = Deno.env.get('STYLIST_MODEL') || 'claude-haiku-5-5';
 const MAX_GENERATIONS_PER_DAY = 8;
 const DESCRIBE_PER_CALL = 12;
+const MAX_CHAT_PER_DAY = 60;
 
 async function claude(key: string, system: string, content: unknown[], maxTokens = 1500): Promise<string> {
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -52,6 +53,8 @@ Deno.serve(async (req) => {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(body.day) ? body.day : new Date().toISOString().slice(0, 10);
     const force = !!body.force;
     const admin = createClient(url, service);
+
+    if (body.action === 'chat') return await chat(user.id, String(body.message || ''), admin);
 
     // Cached outfits for the day
     const { data: cached } = await admin.from('closet_suggestions').select('*').eq('user_id', user.id).eq('day', day).maybeSingle();
@@ -140,3 +143,64 @@ Return JSON: {"outfits":[{"title": string (max 4 words), "item_ids": string[], "
     return json({ error: 'failed', message: e instanceof Error ? e.message : 'Something went wrong' }, 500);
   }
 });
+
+// ---------- chat with the stylist ----------
+async function chat(userId: string, message: string, admin: ReturnType<typeof createClient>) {
+  message = message.trim();
+  if (!message || message.length > 1000) return json({ error: 'bad_message', message: 'Write a message up to 1000 characters.' }, 400);
+  const key = Deno.env.get('ANTHROPIC_API_KEY');
+  if (!key) return json({ error: 'not_configured', message: 'The AI stylist is not connected yet.' }, 503);
+  const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  const { count } = await admin.from('stylist_messages').select('id', { count: 'exact', head: true })
+    .eq('user_id', userId).eq('role', 'user').gte('created_at', since);
+  if ((count || 0) >= MAX_CHAT_PER_DAY) return json({ error: 'limit', message: 'You have sent a lot of messages today. Your stylist will be back tomorrow.' }, 429);
+
+  const [{ data: profile }, { data: priv }, { data: items }, { data: history }, { data: me }] = await Promise.all([
+    admin.from('style_profiles').select('*').eq('user_id', userId).maybeSingle(),
+    admin.from('user_private').select('gender').eq('user_id', userId).maybeSingle(),
+    admin.from('closet_items').select('id,category,name,ai_desc').eq('owner_id', userId).order('created_at', { ascending: false }).limit(150),
+    admin.from('stylist_messages').select('role,body').eq('user_id', userId).order('created_at', { ascending: false }).limit(20),
+    admin.from('profiles').select('full_name,username').eq('id', userId).maybeSingle(),
+  ]);
+  const { data: userMsg, error: insErr } = await admin.from('stylist_messages').insert({ user_id: userId, role: 'user', body: message }).select().single();
+  if (insErr) throw insErr;
+
+  const person = profile ? {
+    name: me?.full_name || me?.username, gender: priv?.gender || 'not given', height_cm: profile.height_cm, weight_kg: Number(profile.weight_kg),
+    preferred_styles: profile.styles, vibe: profile.vibes, hair_color: profile.hair_color, eye_color: profile.eye_color,
+    skin_tone: profile.skin_tone, body_shape: profile.body_shape, preferred_fit: profile.fit,
+    favorite_colors: profile.fav_colors, colors_to_avoid: profile.avoid_colors, photo_notes: profile.ai_notes || undefined,
+  } : { name: me?.full_name || me?.username, note: 'The person has not filled in their style profile yet. Gently suggest it (three dots at the top of the Closet) when it would help.' };
+  const catalog = (items || []).map((i) => ({ id: i.id, type: i.category, name: i.name || undefined, ...(i.ai_desc || {}) }));
+  const system = `You are Lumen's personal AI fashion advisor, chatting inside the user's Closet.
+Be warm, practical and concise (2 to 5 short sentences unless asked for more). Reply in the same language the user writes in.
+You know the person: ${JSON.stringify(person)}
+Their closet (only these clothes are theirs): ${JSON.stringify(catalog)}
+When you suggest something to wear from their closet, put the exact item ids in "item_ids". If they lack something, suggest what kind of piece would help, without brands or prices.
+Never judge their body, weight or looks. Do not give medical or diet advice. Stay on clothes, style, colours and occasions.
+Reply with JSON only: {"reply": string, "item_ids": string[]}`;
+  const msgs = [...(history || [])].reverse().map((m) => ({ role: m.role, content: m.body }));
+  msgs.push({ role: 'user', content: message });
+
+  let reply = '', ids: string[] = [];
+  try {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: MODEL, max_tokens: 700, system, messages: msgs }),
+    });
+    if (!r.ok) throw new Error(`AI request failed (${r.status})`);
+    const data = await r.json();
+    const text = (data.content || []).filter((c: { type: string }) => c.type === 'text').map((c: { text: string }) => c.text).join('');
+    try { const p = parseJson(text); reply = String(p.reply || '').trim(); ids = Array.isArray(p.item_ids) ? p.item_ids : []; }
+    catch { reply = text.trim(); }
+  } catch (e) {
+    await admin.from('stylist_messages').delete().eq('id', userMsg.id);
+    throw e;
+  }
+  const valid = new Set((items || []).map((i) => i.id));
+  ids = [...new Set(ids.filter((id) => valid.has(id)))].slice(0, 8);
+  if (!reply) reply = 'Sorry, I could not think of an answer. Could you ask that another way?';
+  const { data: botMsg } = await admin.from('stylist_messages').insert({ user_id: userId, role: 'assistant', body: reply.slice(0, 4000), item_ids: ids }).select().single();
+  return json({ user: userMsg, assistant: botMsg });
+}

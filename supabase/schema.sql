@@ -1100,3 +1100,17 @@ end $$;
 revoke execute on function public.style_changed() from public, anon, authenticated;
 create trigger style_profiles_changed after insert or update on public.style_profiles
   for each row execute function public.style_changed();
+
+-- AI stylist chat (private per user; written only by the stylist edge function)
+create table public.stylist_messages (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles on delete cascade,
+  role text not null check (role in ('user','assistant')),
+  body text not null check (char_length(body) between 1 and 4000),
+  item_ids uuid[] not null default '{}',
+  created_at timestamptz not null default now()
+);
+create index stylist_messages_user_idx on public.stylist_messages (user_id, created_at);
+alter table public.stylist_messages enable row level security;
+create policy "own stylist chat read" on public.stylist_messages for select to authenticated using (user_id = auth.uid());
+create policy "own stylist chat clear" on public.stylist_messages for delete to authenticated using (user_id = auth.uid());

@@ -5,7 +5,7 @@ import { viewNoteComposer } from './notes.js';
 import { viewCreateMedia } from './create.js';
 import { initCalls, stopCalls } from './calls.js';
 import { rememberCurrent } from './accounts.js';
-import { viewCloset, viewClosetAll, viewStyleProfile } from './closet.js';
+import { viewCloset, viewClosetAll, viewStyleProfile, viewStylistChat } from './closet.js';
 
 import { viewInbox, viewChat, unlockLocked } from './dm.js';
 import { viewProfile, viewEdit, viewSearch, viewNotifications, viewSettings, viewPeriod } from './profile.js';
@@ -156,6 +156,7 @@ const routes = [
   [/^#\/closet$/, viewCloset, 'closet'],
   [/^#\/closet\/all$/, viewClosetAll, 'closet'],
   [/^#\/closet\/profile$/, viewStyleProfile, 'closet'],
+  [/^#\/closet\/stylist$/, viewStylistChat, 'closet'],
   [/^#\/search$/, viewSearch, 'search'],
   [/^#\/notifications$/, viewNotifications, 'notif'],
   [/^#\/settings$/, viewSettings, 'me'],

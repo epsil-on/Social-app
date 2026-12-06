@@ -724,6 +724,26 @@ body.in-dms .brand-caret{display:none}
 .ai-setup{display:flex;align-items:center;gap:10px;width:100%;padding:12px 14px;border-radius:16px;color:#fff;text-align:left;background:linear-gradient(135deg,#7b3fe4,#e0245e);margin-top:6px}
 .ai-setup span{display:flex;flex-direction:column}
 .ai-setup svg{fill:#fff}
+.ai-setup-wrap{display:flex}
+.stylist-av{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;flex:none;color:#fff;background:linear-gradient(135deg,#7b3fe4,#e0245e)}
+.stylist-av svg{fill:#fff}
+.stylist-av.big{width:64px;height:64px}
+.stylist-welcome{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:28px 12px}
+.stylist-welcome p{max-width:300px;margin:0}
+.stylist-ideas{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:8px}
+.stylist-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:6px;white-space:normal}
+.stylist-items figure{margin:0;display:flex;flex-direction:column;gap:3px}
+.stylist-items img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:10px;background:var(--bg)}
+.stylist-items figcaption{font-size:11px;line-height:1.2;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stylist-chat .msg{max-width:86%}
+.stylist-notice{display:flex;align-items:center;gap:10px;margin:8px 10px 0;padding:10px 14px;border-radius:14px;text-align:left;background:rgba(123,63,228,.08);color:var(--fg)}
+.stylist-notice span{display:flex;flex-direction:column;flex:1}
+.stylist-notice svg{fill:currentColor}
+.bubble.typing{flex-direction:row;gap:4px;padding:12px 14px}
+.bubble.typing span{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:typing 1.2s infinite}
+.bubble.typing span:nth-child(2){animation-delay:.15s}
+.bubble.typing span:nth-child(3){animation-delay:.3s}
+@keyframes typing{0%,60%,100%{opacity:.3;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
 .outfit-head{text-align:center;padding:2px 4px 4px}
 .outfit-head strong{font-size:16px}
 .w100{width:100%}

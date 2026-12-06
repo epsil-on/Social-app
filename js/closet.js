@@ -1,5 +1,5 @@
 // Closet: today's pick, wardrobe grid, adding items by camera or gallery.
-import { sb, state, h, icon, go, toast, fail, modal, confirmDialog, busy, signUrls, uploadFile, kindOf } from './core.js';
+import { sb, state, h, icon, go, toast, fail, modal, confirmDialog, sheet, busy, signUrls, uploadFile, kindOf } from './core.js';
 import { openCamera, filteredPhoto } from './create.js';
 
 export const CATEGORIES = [
@@ -46,6 +46,7 @@ const BARS = [['all', 'All'], ['shoes', 'Shoes', ['shoes']], ['shirts', 'Shirts'
 export async function viewCloset(root) {
   const circles = h('div', { class: 'sugg-row' });
   const status = h('div', { class: 'ai-status-wrap' });
+  const stylistBtn = h('div', { class: 'ai-setup-wrap' });
   const refreshBtn = h('button', { class: 'icon-btn', 'aria-label': 'New ideas', title: 'New ideas', hidden: true }, icon('refresh', 22));
   const bars = h('div', { class: 'closet-cats' });
   const card = h('div', { class: 'pick-card' }, h('div', { class: 'spinner' }));
@@ -57,7 +58,7 @@ export async function viewCloset(root) {
     h('div', { class: 'closet-page' },
       h('h2', { class: 'todays-pick' }, "Today's pick"),
       h('p', { class: 'muted small center' }, new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })),
-      circles, status, bars, card,
+      circles, status, stylistBtn, bars, card,
       h('div', { class: 'closet-bars' },
         h('button', { class: 'closet-bar', onclick: () => go('#/closet/all') }, icon('hanger', 22), 'Closet'),
         h('button', { class: 'closet-bar primary', onclick: addItemChoice }, icon('add', 22), 'Add item'))));
@@ -91,10 +92,9 @@ export async function viewCloset(root) {
   refreshBtn.onclick = () => askStylist(true);
 
   outfits = suggestions(items).map(o => ({ title: null, why: null, items: o }));
-  if (!sp) {
-    status.replaceChildren(h('button', { class: 'ai-setup', onclick: () => go('#/closet/profile') }, icon('star', 16),
-      h('span', {}, h('strong', {}, 'Meet your AI stylist'), h('span', { class: 'small' }, 'Tap the three dots and fill in your style profile')), icon('back', 16, 'flip')));
-  } else if (hasWearable) askStylist(false);
+  stylistBtn.replaceChildren(h('button', { class: 'ai-setup', onclick: () => go('#/closet/stylist') }, icon('star', 16),
+    h('span', {}, h('strong', {}, 'Meet your AI stylist'), h('span', { class: 'small' }, sp ? 'Ask what to wear, get outfit ideas from your closet' : 'Chat about your style, then fill in your style profile')), icon('back', 16, 'flip')));
+  if (sp && hasWearable) askStylist(false);
 
   function drawCircles() {
     if (!outfits.length) {
@@ -381,4 +381,105 @@ export async function viewStyleProfile(root) {
       section('Colours to avoid', null, colorChips('avoid_colors', 'fav_colors')),
       section('Photo', null, photoBox, gallery),
       save));
+}
+
+// ---------- chat with the AI stylist ----------
+const STYLIST_IDEAS = ['What should I wear today?', 'Outfit for a date night', 'What goes with my favourite shirt?', 'What is missing from my closet?'];
+
+export async function viewStylistChat(root, cleanups) {
+  document.body.classList.add('chat-mode');
+  cleanups.push(() => document.body.classList.remove('chat-mode'));
+  const chat = h('div', { class: 'chat stylist-chat' });
+  const msgsEl = h('div', { class: 'msgs' });
+  const notice = h('div');
+  chat.append(msgsEl);
+  root.append(
+    h('header', { class: 'chat-head' },
+      h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => go('#/closet') }, icon('back', 26)),
+      h('div', { class: 'stylist-av' }, icon('star', 18)),
+      h('div', { class: 'grow min0' }, h('div', { class: 'strong ellipsis' }, 'AI stylist'), h('div', { class: 'muted small ellipsis' }, 'Knows your closet and your style')),
+      h('button', { class: 'icon-btn', 'aria-label': 'Style profile', title: 'Style profile', onclick: () => go('#/closet/profile') }, icon('settings', 22)),
+      h('button', { class: 'icon-btn', 'aria-label': 'More', title: 'More', onclick: () => sheet('AI stylist', [
+        { label: 'Style profile', run: () => go('#/closet/profile') },
+        { label: 'Clear chat', run: clearChat, danger: true },
+      ]) }, icon('dotsV', 22))),
+    chat, notice);
+
+  const text = h('textarea', { class: 'composer-input', rows: 1, maxlength: 1000, placeholder: 'Ask your stylist...' });
+  const sendBtn = h('button', { class: 'link-btn strong', hidden: true, type: 'submit' }, 'Send');
+  const composer = h('form', { class: 'composer' }, text, sendBtn);
+  text.oninput = () => { text.style.height = 'auto'; text.style.height = Math.min(120, text.scrollHeight) + 'px'; sendBtn.hidden = !text.value.trim(); };
+  text.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && window.matchMedia('(pointer:fine)').matches) { e.preventDefault(); composer.requestSubmit(); } });
+  root.append(composer);
+
+  const [{ data: history, error }, items, { data: sp }] = await Promise.all([
+    sb.from('stylist_messages').select('*').eq('user_id', state.me.id).order('created_at').limit(200),
+    loadItems(),
+    sb.from('style_profiles').select('user_id').eq('user_id', state.me.id).maybeSingle(),
+  ]);
+  if (error) fail(error);
+  const get = await signUrls(items.map(i => i.image_path));
+  const byId = new Map(items.map(i => [i.id, i]));
+  let sending = false;
+
+  if (!sp) notice.replaceChildren(h('button', { class: 'stylist-notice', onclick: () => go('#/closet/profile') },
+    h('span', {}, h('strong', {}, 'Fill in your style profile'), h('span', { class: 'small' }, 'Your height, weight and style help your stylist give better advice')), icon('back', 16, 'flip')));
+
+  function bubble(m) {
+    const mine = m.role === 'user';
+    const pics = (m.item_ids || []).map(id => byId.get(id)).filter(Boolean);
+    return h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.pending ? ' pending' : '') },
+      h('div', { class: 'bubble' + (mine ? '' : ' stylist-bubble') },
+        h('span', { class: 'msg-text' }, m.body),
+        pics.length ? h('div', { class: 'stylist-items' }, pics.map(i =>
+          h('figure', {}, h('img', { src: get(i.image_path), alt: i.name || catLabel(i.category) }), h('figcaption', {}, i.name || catLabel(i.category))))) : null));
+  }
+  function welcome() {
+    return h('div', { class: 'stylist-welcome' },
+      h('div', { class: 'stylist-av big' }, icon('star', 30)),
+      h('strong', {}, 'Hi ' + (state.me.full_name || state.me.username).split(' ')[0]),
+      h('p', { class: 'muted small' }, items.length ? `I can see the ${items.length} item${items.length > 1 ? 's' : ''} in your closet. Ask me anything about what to wear.` : 'Your closet is empty for now. Add some clothes and I can build outfits from them, or ask me any style question.'),
+      h('div', { class: 'stylist-ideas' }, STYLIST_IDEAS.map(q => h('button', { class: 'cat-chip', onclick: () => send(q) }, q))));
+  }
+  const typing = h('div', { class: 'msg' }, h('div', { class: 'bubble typing' }, h('span'), h('span'), h('span')));
+  const list = [...(history || [])];
+  function draw() {
+    msgsEl.replaceChildren(...(list.length ? list.map(bubble) : [welcome()]), ...(sending ? [typing] : []));
+    chat.scrollTop = chat.scrollHeight;
+  }
+  draw();
+
+  async function send(body) {
+    body = body.trim();
+    if (!body || sending) return;
+    const temp = { role: 'user', body, pending: true };
+    list.push(temp); sending = true; draw();
+    const { data, error } = await sb.functions.invoke('stylist', { body: { action: 'chat', message: body } });
+    sending = false;
+    let res = data;
+    if (error) res = await error.context?.json?.().catch(() => null) || { message: error.message };
+    if (res?.user && res?.assistant) {
+      list.splice(list.indexOf(temp), 1, res.user, res.assistant);
+      draw();
+      return;
+    }
+    list.splice(list.indexOf(temp), 1);
+    draw();
+    if (!text.value) { text.value = body; text.oninput(); }
+    toast(res?.message || 'Your stylist could not answer. Try again.');
+  }
+  composer.onsubmit = (e) => {
+    e.preventDefault();
+    const body = text.value.trim(); if (!body || sending) return;
+    text.value = ''; text.oninput();
+    send(body);
+  };
+
+  async function clearChat() {
+    if (!list.length) return;
+    if (!await confirmDialog('All messages with your AI stylist will be deleted.', 'Clear chat')) return;
+    const { error } = await sb.from('stylist_messages').delete().eq('user_id', state.me.id);
+    if (error) return fail(error);
+    list.length = 0; draw();
+  }
 }
