@@ -180,6 +180,7 @@ async function render() {
   if (hash.startsWith('#/u/') && match[1].toLowerCase() === state.me.username) key = 'me';
   shell.nav.querySelectorAll('[data-r]').forEach(a => a.classList.toggle('on', a.dataset.r === key));
   document.body.classList.toggle('in-dms', /^#\/(inbox|locked)/.test(hash));
+  document.body.classList.toggle('no-brand', /^#\/(notifications|search)/.test(hash));
   const main = h('div', { class: 'view' });
   shell.main.replaceChildren(main);
   shell.main.scrollTop = 0;
