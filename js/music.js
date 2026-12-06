@@ -1,5 +1,5 @@
 // Music: search bar and the most popular artists right now (live charts from Deezer's public catalog).
-import { h, icon, go, debounce, compact } from './core.js';
+import { h, icon, go, toast, debounce, compact } from './core.js';
 
 // Deezer's public API has no CORS headers, so it is read through JSONP.
 function deezer(path, params = {}) {
@@ -50,7 +50,8 @@ export async function viewMusic(root, cleanups) {
   const results = h('div', { class: 'mu-results', hidden: true });
   const row = h('div', { class: 'mu-row' }, ...Array.from({ length: 6 }, () => h('div', { class: 'mu-artist skel' }, h('i'), h('b'))));
   const popular = h('section', { class: 'mu-popular', 'aria-label': 'Popular artists' }, row);
-  root.append(h('div', { class: 'music' }, bar, h('hr', { class: 'mu-line' }), results, popular, h('hr', { class: 'mu-line' })));
+  const free = freeMusic(cleanups);
+  root.append(h('div', { class: 'music' }, bar, h('hr', { class: 'mu-line' }), results, popular, h('hr', { class: 'mu-line' }), free));
 
   popularArtists().then(list => {
     row.replaceChildren(...(list.length ? list.map(artistCircle) : [h('p', { class: 'muted small' }, 'No artists to show right now.')]));
@@ -148,4 +149,127 @@ export async function viewArtist(root, cleanups, id) {
     h('h3', { class: 'mu-title' }, 'Popular'),
     rows.length ? h('div', { class: 'mu-tracks' }, ...rows) : h('p', { class: 'muted' }, 'No songs found.'),
     h('p', { class: 'muted small center mu-note' }, 'Song previews are 30 seconds, provided by Deezer.'));
+}
+
+// ---------- free music: Creative Commons songs you can play and download ----------
+// Only licenses that allow free download and reuse (public domain, CC0, CC BY, CC BY-SA).
+const FREE_LICENSES = 'cc0,pdm,by,by-sa';
+const LICENSE_NAMES = { cc0: 'Public domain (CC0)', pdm: 'Public domain', by: 'CC BY', 'by-sa': 'CC BY-SA' };
+const GENRES = [['', 'For you'], ['pop', 'Pop'], ['hip hop', 'Hip hop'], ['lofi', 'Lo-fi'], ['electronic', 'Electronic'], ['rock', 'Rock'],
+  ['acoustic', 'Acoustic'], ['jazz', 'Jazz'], ['chill', 'Chill'], ['ambient', 'Ambient'], ['classical', 'Classical'], ['piano', 'Piano'], ['reggae', 'Reggae']];
+
+async function openverse(q, page) {
+  const qs = new URLSearchParams({ category: 'music', license: FREE_LICENSES, page_size: '20', page: String(page), mature: 'false' });
+  if (q) qs.set('q', q);
+  const r = await fetch('https://api.openverse.org/v1/audio/?' + qs);
+  if (r.status === 429) throw new Error('Too many requests right now. Try again in a minute');
+  if (!r.ok) throw new Error('Could not load free music');
+  return r.json();
+}
+const fileName = (t) => `${(t.creator || 'Unknown').replace(/[^\p{L}\p{N} ._-]/gu, '')} - ${(t.title || 'Song').replace(/[^\p{L}\p{N} ._-]/gu, '')}.mp3`.replace(/\s+/g, ' ').trim();
+
+function freeMusic(cleanups) {
+  let genre = '', page = 1, loading = false, done = false, seq = 0;
+  const audio = new Audio(); audio.preload = 'none';
+  let current = null;   // { t, row, btn }
+  cleanups.push(() => { audio.pause(); audio.src = ''; });
+
+  const chips = h('div', { class: 'mu-genres' });
+  const list = h('div', { class: 'mu-tracks free' });
+  const sentinel = h('div', { class: 'mu-sentinel' });
+  const miniTitle = h('strong'), miniArtist = h('span', { class: 'muted small' });
+  const miniBtn = h('button', { class: 'mu-play', 'aria-label': 'Pause' }, icon('pause', 18));
+  const mini = h('div', { class: 'mu-mini', hidden: true }, h('div', { class: 'mu-mini-text' }, miniTitle, miniArtist), miniBtn, h('i', { class: 'mu-mini-bar' }));
+  const drawChips = () => chips.replaceChildren(...GENRES.map(([q, label]) =>
+    h('button', { class: 'cat-chip' + (genre === q ? ' on' : ''), onclick: () => { if (genre !== q) { genre = q; drawChips(); reset(); } } }, label)));
+
+  const setIcon = (b, playing) => { b.replaceChildren(icon(playing ? 'pause' : 'play', 18)); b.setAttribute('aria-label', playing ? 'Pause' : 'Play'); };
+  const sync = () => {
+    const playing = !audio.paused;
+    if (current) { setIcon(current.btn, playing); current.row.classList.toggle('playing', true); }
+    setIcon(miniBtn, playing);
+  };
+  audio.addEventListener('play', sync); audio.addEventListener('pause', sync);
+  audio.addEventListener('timeupdate', () => {
+    if (!current || !audio.duration) return;
+    const p = (audio.currentTime / audio.duration).toFixed(3);
+    current.row.style.setProperty('--p', p); mini.style.setProperty('--p', p);
+  });
+  audio.addEventListener('ended', () => {
+    // Keep the music going: play the next song in the list
+    const next = current?.row.nextElementSibling?.querySelector('.mu-play');
+    if (next) next.click(); else sync();
+  });
+  miniBtn.onclick = () => { audio.paused ? audio.play() : audio.pause(); };
+
+  function play(t, row, btn) {
+    if (current?.t.id === t.id) { audio.paused ? audio.play() : audio.pause(); return; }
+    if (current) { current.row.classList.remove('playing'); setIcon(current.btn, false); }
+    current = { t, row, btn };
+    audio.src = t.url; audio.play().catch(() => toast('Could not play this song', 'error'));
+    row.style.setProperty('--p', '0');
+    miniTitle.textContent = t.title; miniArtist.textContent = t.creator || ''; mini.hidden = false;
+  }
+
+  async function download(t, btn) {
+    btn.disabled = true; btn.classList.add('busy');
+    try {
+      const r = await fetch(t.url);
+      if (!r.ok) throw new Error();
+      const blob = await r.blob();
+      const a = h('a', { href: URL.createObjectURL(blob), download: fileName(t) });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      toast(`Downloaded. ${LICENSE_NAMES[t.license] || 'Creative Commons'}${t.license === 'cc0' || t.license === 'pdm' ? '' : ': credit ' + (t.creator || 'the artist') + ' if you share it'}`);
+    } catch { toast('Download failed. Try again', 'error'); }
+    btn.disabled = false; btn.classList.remove('busy');
+  }
+
+  function row(t) {
+    const playBtn = h('button', { class: 'mu-play', 'aria-label': 'Play' }, icon('play', 18));
+    const dlBtn = h('button', { class: 'mu-dl', 'aria-label': 'Download ' + t.title, title: 'Download' }, icon('download', 20));
+    const dur = t.duration ? mmss(Math.round(t.duration / 1000)) : '';
+    const r = h('div', { class: 'mu-track' },
+      h('img', { src: t.thumbnail || '', alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => { e.target.style.visibility = 'hidden'; } }),
+      h('div', { class: 'mu-track-text' },
+        h('strong', {}, t.title),
+        h('span', { class: 'muted small' }, (t.creator || 'Unknown artist') + (dur ? ' · ' + dur : ''))),
+      h('a', { class: 'mu-lic', href: t.license_url, target: '_blank', rel: 'noopener', title: 'License: ' + (LICENSE_NAMES[t.license] || t.license) }, t.license === 'cc0' || t.license === 'pdm' ? 'Free' : t.license.toUpperCase()),
+      dlBtn, playBtn);
+    playBtn.onclick = () => play(t, r, playBtn);
+    dlBtn.onclick = () => download(t, dlBtn);
+    return r;
+  }
+
+  async function more() {
+    if (loading || done) return;
+    loading = true;
+    const my = seq;
+    const spin = h('div', { class: 'spinner' }); list.append(spin);
+    try {
+      const data = await openverse(genre, page);
+      if (my !== seq) return;
+      spin.remove();
+      const items = (data.results || []).filter(t => t.url && FREE_LICENSES.split(',').includes(t.license));
+      list.append(...items.map(row));
+      page++;
+      done = page > (data.page_count || 1) || !data.results?.length;
+      if (!list.children.length) list.append(h('p', { class: 'muted center pad' }, 'No free songs found here yet.'));
+    } catch (e) {
+      spin.remove();
+      if (my === seq) list.append(h('p', { class: 'muted center pad' }, e.message));
+      done = true;
+    } finally { loading = false; }
+  }
+  function reset() { seq++; page = 1; done = false; loading = false; list.replaceChildren(); more(); }
+
+  const io = new IntersectionObserver(e => { if (e[0].isIntersecting) more(); }, { rootMargin: '600px' });
+  io.observe(sentinel);
+  cleanups.push(() => io.disconnect());
+  drawChips();
+  more();
+  return h('section', { class: 'mu-free' },
+    h('h3', { class: 'mu-title' }, 'Free music'),
+    h('p', { class: 'muted small mu-sub' }, 'Free to play and download. Released by the artists under Creative Commons or public domain.'),
+    chips, list, sentinel, mini);
 }
