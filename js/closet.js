@@ -64,7 +64,7 @@ export async function viewCloset(root) {
 
   function drawCircles() {
     if (!outfits.length) {
-      circles.replaceChildren(...Array.from({ length: 6 }, () => h('div', { class: 'sugg empty' }, icon('hanger', 24))));
+      circles.replaceChildren(...Array.from({ length: 6 }, () => h('div', { class: 'sugg empty' }, icon('shirtHanger', 28))));
       return;
     }
     circles.replaceChildren(...outfits.map((o, k) => {
