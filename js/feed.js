@@ -1,6 +1,6 @@
 // Feed, posts, comments, reels, stories, create (post / story / reel / note).
 import { filterCss, startCreate } from './create.js';
-import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy, timeAgo, plural,
+import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy, timeAgo, plural, compact,
   avatar, mediaEl, mediaUrl, signUrls, videoObserver, searchUsers, userRow } from './core.js';
 
 // ---------- pagination ----------
@@ -301,44 +301,275 @@ function commentRow(c, p) {
 }
 
 // ---------- reels ----------
+const REEL_PREFS_KEY = 'lumen.reels';
+function reelPrefs() {
+  try { return { sound: false, autoscroll: false, speed: 1, ...JSON.parse(localStorage.getItem(REEL_PREFS_KEY) || '{}') }; }
+  catch { return { sound: false, autoscroll: false, speed: 1 }; }
+}
+function saveReelPrefs(p) { try { localStorage.setItem(REEL_PREFS_KEY, JSON.stringify(p)); } catch {} }
+
 export async function viewReels(root, cleanups) {
   document.body.classList.add('immersive');
   cleanups.push(() => document.body.classList.remove('immersive'));
+  const prefs = reelPrefs();
+  if (state.reelsMuted === undefined) state.reelsMuted = !prefs.sound;
   const list = h('div', { class: 'reels' });
-  root.append(h('div', { class: 'reels-top' }, h('strong', {}, 'Reels')), list);
-  const more = paginate(list, 'reels', { cleanups, pageSize: 6, render: reelCard, onEmpty: () =>
+  const ctx = { list, prefs, seen: new Set() };
+  root.append(h('div', { class: 'reels-top' },
+    h('button', { class: 'reels-back', 'aria-label': 'Back to messages', onclick: () => go('#/inbox') }, icon('back', 26)),
+    h('strong', {}, 'Reels')), list);
+  const more = paginate(list, 'reels', { cleanups, pageSize: 6, render: (p) => reelCard(p, ctx), onEmpty: () =>
     list.append(h('div', { class: 'reel empty' }, h('p', {}, 'No reels yet. Create the first one.'),
       h('button', { class: 'btn primary', onclick: () => startCreate('reel') }, 'Create a reel'))) });
   more();
 }
 
-function reelCard(p) {
+function reelCard(p, ctx) {
+  ctx.seen.add(p.id);
   const item = p.media[0];
-  const v = h('video', { playsinline: true, loop: true, preload: 'metadata', class: 'reel-video' });
+  const v = h('video', { playsinline: true, loop: !ctx.prefs.autoscroll, preload: 'metadata', class: 'reel-video' });
   v.muted = state.reelsMuted ?? true;
+  v.playbackRate = ctx.prefs.speed;
+  v.addEventListener('play', () => { v.playbackRate = ctx.prefs.speed; });
   mediaUrl(item.path).then(u => { v.src = u; });
   videoObserver.observe(v);
-  const muteBtn = h('button', { class: 'icon-btn light', 'aria-label': 'Sound' }, icon(v.muted ? 'mute' : 'volume', 22));
-  muteBtn.onclick = (e) => { e.stopPropagation(); v.muted = !v.muted; state.reelsMuted = v.muted; muteBtn.replaceChildren(icon(v.muted ? 'mute' : 'volume', 22)); };
-  v.onclick = () => (v.paused ? v.play() : v.pause());
-  const likeBtn = h('button', { class: 'icon-btn light' + (p.liked ? ' liked' : '') }, icon('heart', 30));
-  const likeN = h('span', {}, String(p.like_count));
-  likeBtn.onclick = async () => {
-    const was = p.liked; p.liked = !was; p.like_count += was ? -1 : 1;
-    likeBtn.classList.toggle('liked', p.liked); likeN.textContent = p.like_count;
+  v.addEventListener('ended', () => {
+    if (!ctx.prefs.autoscroll) return;
+    const next = card.nextElementSibling;
+    if (next) ctx.list.scrollTo({ top: next.offsetTop, behavior: 'smooth' }); else { v.currentTime = 0; v.play(); }
+  });
+
+  const muteBtn = h('button', { class: 'reel-mute', 'aria-label': 'Sound' }, icon(v.muted ? 'mute' : 'volume', 18));
+  muteBtn.onclick = (e) => {
+    e.stopPropagation(); v.muted = !v.muted; state.reelsMuted = v.muted;
+    ctx.list.querySelectorAll('.reel-video').forEach(x => { x.muted = v.muted; });
+    ctx.list.querySelectorAll('.reel-mute').forEach(b => b.replaceChildren(icon(v.muted ? 'mute' : 'volume', 18)));
+  };
+  const pauseIc = h('div', { class: 'reel-paused' }, icon('play', 54));
+
+  // one side action: icon + optional count
+  const action = (name, label, onclick, count) => {
+    const n = count === undefined ? null : h('span', { class: 'ra-n' }, compact(count));
+    const b = h('button', { class: 'ra', 'aria-label': label, title: label, onclick }, h('span', { class: 'ra-ic' }, icon(name, 28)), n);
+    b.setCount = (c) => { if (n) n.textContent = compact(c); };
+    return b;
+  };
+
+  const likeBtn = action('heart', 'Like', () => toggleLike(), p.like_count);
+  const commentBtn = action('comment', 'Comments', () => openReelComments(p, commentBtn), p.comment_count);
+  const repostBtn = action('repost', 'Repost', () => toggleRepost(), p.repost_count || 0);
+  const shareBtn = action('send', 'Share', () => shareReel(p));
+  const saveBtn = action('bookmark', 'Save', () => toggleSave());
+  const feedbackBtn = action('flag', 'Interested, not interested or report', () => reelFeedback(p, card, ctx));
+  const dotsBtn = action('more', 'Reel settings', () => reelSettings(p, card, ctx, v, captionEl));
+  const paint = () => {
+    likeBtn.classList.toggle('on', !!p.liked); likeBtn.classList.toggle('liked', !!p.liked); likeBtn.setCount(p.like_count);
+    repostBtn.classList.toggle('on', !!p.reposted); repostBtn.classList.toggle('reposted', !!p.reposted); repostBtn.setCount(p.repost_count || 0);
+    saveBtn.classList.toggle('on', !!p.saved); saveBtn.classList.toggle('saved', !!p.saved);
+  };
+  paint();
+  const pop = (b) => { b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); };
+
+  async function toggleLike(force) {
+    const was = !!p.liked;
+    if (force && was) return;
+    p.liked = !was; p.like_count += was ? -1 : 1; paint(); pop(likeBtn);
     const { error } = was ? await sb.from('likes').delete().eq('post_id', p.id).eq('user_id', state.me.id)
                           : await sb.from('likes').insert({ post_id: p.id });
-    if (error) fail(error);
-  };
-  return h('section', { class: 'reel' }, v,
-    h('div', { class: 'reel-side' },
-      h('div', { class: 'col center' }, likeBtn, likeN),
-      h('div', { class: 'col center' }, h('button', { class: 'icon-btn light', onclick: () => go('#/p/' + p.id) }, icon('comment', 28)), h('span', {}, String(p.comment_count))),
-      h('button', { class: 'icon-btn light', onclick: () => shareToDM(p) }, icon('send', 26)),
-      muteBtn),
+    if (error) { p.liked = was; p.like_count += was ? 1 : -1; paint(); fail(error); }
+  }
+  async function toggleRepost() {
+    if (p.author_id === state.me.id) return toast('You cannot repost your own reel');
+    const was = !!p.reposted;
+    p.reposted = !was; p.repost_count = (p.repost_count || 0) + (was ? -1 : 1); paint(); pop(repostBtn);
+    const { error } = was ? await sb.from('reposts').delete().eq('post_id', p.id).eq('user_id', state.me.id)
+                          : await sb.from('reposts').insert({ post_id: p.id });
+    if (error) { p.reposted = was; p.repost_count += was ? 1 : -1; paint(); return fail(error); }
+    toast(was ? 'Removed from your reposts' : 'Reposted to your profile');
+  }
+  async function toggleSave() {
+    const was = !!p.saved;
+    p.saved = !was; paint(); pop(saveBtn);
+    const { error } = was ? await sb.from('saves').delete().eq('post_id', p.id).eq('user_id', state.me.id)
+                          : await sb.from('saves').insert({ post_id: p.id });
+    if (error) { p.saved = was; paint(); return fail(error); }
+    toast(was ? 'Removed from saved' : 'Saved');
+  }
+
+  // tap: pause/play, double tap: like with a heart burst
+  let lastTap = 0, tapTimer = null;
+  v.addEventListener('click', (e) => {
+    const now = Date.now();
+    if (now - lastTap < 280) {
+      clearTimeout(tapTimer); lastTap = 0;
+      toggleLike(true);
+      const heart = icon('heart', 110, 'burst');
+      heart.style.left = e.offsetX + 'px'; heart.style.top = e.offsetY + 'px';
+      card.append(heart); setTimeout(() => heart.remove(), 850);
+      return;
+    }
+    lastTap = now;
+    tapTimer = setTimeout(() => {
+      if (v.paused) { v.play(); card.classList.remove('paused'); } else { v.pause(); card.classList.add('paused'); }
+    }, 280);
+  });
+
+  const captionEl = h('p', { class: 'reel-caption' }, p.caption || '');
+  captionEl.onclick = () => captionEl.classList.toggle('open');
+  const card = h('section', { class: 'reel', 'data-id': p.id }, v, pauseIc,
+    h('div', { class: 'reel-side' }, dotsBtn, likeBtn, commentBtn, repostBtn, shareBtn, saveBtn, feedbackBtn),
+    muteBtn,
     h('div', { class: 'reel-info' },
       h('a', { href: '#/u/' + p.username, class: 'row gap-s' }, avatar(p.avatar_path, 32), h('strong', {}, p.username)),
-      p.caption ? h('p', {}, p.caption) : null));
+      p.caption ? captionEl : null));
+  return card;
+}
+
+async function openReelComments(p, countBtn) {
+  const list = h('div', { class: 'comments reel-comments' }, h('div', { class: 'spinner' }));
+  const input = h('input', { class: 'input grow', placeholder: 'Add a comment...', maxlength: 1000 });
+  const btn = h('button', { class: 'link-btn strong', type: 'submit' }, 'Post');
+  const form = h('form', { class: 'reel-comment-form' }, avatar(state.me.avatar_path, 32), input, btn);
+  modal('Comments', [list, form]);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const body = input.value.trim(); if (!body) return;
+    busy(btn, true, '...');
+    const { data: c, error } = await sb.from('comments').insert({ post_id: p.id, body })
+      .select('id,body,created_at,author_id,profiles(username,avatar_path)').single();
+    busy(btn, false);
+    if (error) return fail(error);
+    input.value = ''; list.querySelector('.muted.center')?.remove();
+    list.append(commentRow(c, p)); list.scrollTop = list.scrollHeight;
+    p.comment_count++; countBtn.setCount(p.comment_count);
+  };
+  const { data: cs, error } = await sb.from('comments').select('id,body,created_at,author_id,profiles(username,avatar_path)')
+    .eq('post_id', p.id).order('created_at').limit(500);
+  if (error) return fail(error);
+  await signUrls(cs.map(c => c.profiles.avatar_path));
+  list.replaceChildren(...(cs.length ? cs.map(c => commentRow(c, p)) : [h('p', { class: 'muted center' }, 'No comments yet. Start the conversation.')]));
+  setTimeout(() => input.focus(), 50);
+}
+
+function reelLink(p) { return location.origin + location.pathname + '#/p/' + p.id; }
+function shareReel(p) {
+  const acts = [
+    { label: 'Send in a chat', run: () => shareToDM(p) },
+    { label: 'Copy link', run: async () => {
+      try { await navigator.clipboard.writeText(reelLink(p)); toast('Link copied'); }
+      catch { toast('Could not copy the link', 'error'); }
+    } },
+  ];
+  if (navigator.share) acts.push({ label: 'Share to another app', run: () => navigator.share({ title: p.username + ' on Lumen', text: p.caption?.slice(0, 100) || '', url: reelLink(p) }).catch(() => {}) });
+  sheet('Share', acts);
+}
+
+function removeReel(card, ctx) {
+  card.classList.add('leaving');
+  const next = card.nextElementSibling;
+  setTimeout(() => {
+    card.remove();
+    if (next) ctx.list.scrollTo({ top: next.offsetTop - ctx.list.offsetTop, behavior: 'instant' });
+  }, 320);
+}
+
+function reelFeedback(p, card, ctx) {
+  const mine = p.author_id === state.me.id;
+  const acts = [];
+  if (!mine) {
+    acts.push({ label: 'Interested — show more like this', run: async () => {
+      const { error } = await sb.from('reel_feedback').upsert({ post_id: p.id, interested: true });
+      if (error) return fail(error);
+      // Bring more reels from this creator right after this one
+      const { data } = await sb.rpc('feed_posts', { p_scope: 'user_reels', p_limit: 6, p_user: p.author_id });
+      const fresh = (data || []).filter(r => !ctx.seen.has(r.id)).slice(0, 3);
+      await signUrls(fresh.flatMap(r => [r.avatar_path, ...r.media.map(m => m.path)]));
+      let after = card;
+      for (const r of fresh) { const c = reelCard(r, ctx); after.after(c); after = c; }
+      toast(fresh.length ? `Added ${fresh.length} more from ${p.username}` : 'Got it. You will see more like this');
+    } });
+    acts.push({ label: 'Not interested', run: async () => {
+      const { error } = await sb.from('reel_feedback').upsert({ post_id: p.id, interested: false });
+      if (error) return fail(error);
+      removeReel(card, ctx);
+      toast('You will see fewer reels like this');
+    } });
+    acts.push({ label: 'Report', danger: true, run: () => reportReel(p, card, ctx) });
+  } else {
+    acts.push({ label: 'This is your reel. Use the three dots to edit or delete it.', run: () => {} });
+  }
+  sheet(acts);
+}
+
+const REPORT_REASONS = [
+  ['spam', 'Spam'], ['scam', 'Scam or fraud'], ['nudity', 'Nudity or sexual content'], ['violence', 'Violence or dangerous acts'],
+  ['hate', 'Hate speech or symbols'], ['bullying', 'Bullying or harassment'], ['false_info', 'False information'],
+  ['self_harm', 'Suicide or self-injury'], ['ip', 'Intellectual property'], ['other', 'Something else'],
+];
+function reportReel(p, card, ctx) {
+  const m = modal('Why are you reporting this reel?', h('div', { class: 'sheet' }, REPORT_REASONS.map(([k, label]) =>
+    h('button', { class: 'sheet-item', onclick: () => { m.close(); confirmReport(k, label); } }, label))));
+  function confirmReport(reason, label) {
+    const details = h('textarea', { rows: 3, maxlength: 500, placeholder: 'Add details (optional)' });
+    const send = h('button', { class: 'btn danger block' }, 'Submit report');
+    const m2 = modal('Report: ' + label, [h('p', { class: 'muted small' }, 'Your report is private. The person who posted this will not know who reported it.'), details, send]);
+    send.onclick = async () => {
+      busy(send, true);
+      const { error } = await sb.from('reports').insert({ post_id: p.id, reason, details: details.value.trim() || null });
+      busy(send, false);
+      if (error && error.code !== '23505') return fail(error);
+      m2.close(); removeReel(card, ctx);
+      toast('Thanks for reporting. This reel is hidden for you.');
+    };
+  }
+}
+
+function reelSettings(p, card, ctx, v, captionEl) {
+  const prefs = ctx.prefs;
+  const toggle = (label, key, after) => {
+    const sw = h('input', { type: 'checkbox', class: 'switch' }); sw.checked = !!prefs[key];
+    sw.onchange = () => { prefs[key] = sw.checked; saveReelPrefs(prefs); after?.(); };
+    return h('label', { class: 'rs-row' }, h('span', { class: 'grow' }, label), sw);
+  };
+  const speeds = h('div', { class: 'rs-speeds' }, [0.5, 1, 1.5, 2].map(sp =>
+    h('button', { class: 'cat-chip' + (prefs.speed === sp ? ' on' : ''), onclick: () => {
+      prefs.speed = sp; saveReelPrefs(prefs);
+      ctx.list.querySelectorAll('.reel-video').forEach(x => { x.playbackRate = sp; });
+      speeds.querySelectorAll('.cat-chip').forEach(c => c.classList.toggle('on', c.textContent === sp + 'x'));
+    } }, sp + 'x')));
+  const mine = p.author_id === state.me.id;
+  const body = h('div', { class: 'rs' },
+    toggle('Sound on when reels open', 'sound', () => {
+      state.reelsMuted = !prefs.sound;
+      ctx.list.querySelectorAll('.reel-video').forEach(x => { x.muted = state.reelsMuted; });
+      ctx.list.querySelectorAll('.reel-mute').forEach(b => b.replaceChildren(icon(state.reelsMuted ? 'mute' : 'volume', 18)));
+    }),
+    toggle('Auto-scroll to the next reel', 'autoscroll', () => ctx.list.querySelectorAll('.reel-video').forEach(x => { x.loop = !prefs.autoscroll; })),
+    h('div', { class: 'rs-row col-start' }, h('span', {}, 'Playback speed'), speeds),
+    h('div', { class: 'sheet' },
+      h('button', { class: 'sheet-item', onclick: () => { m.close(); go('#/saved'); } }, 'Saved reels and posts'),
+      h('button', { class: 'sheet-item', onclick: () => { m.close(); go('#/p/' + p.id); } }, 'Open this reel'),
+      mine ? h('button', { class: 'sheet-item', onclick: () => { m.close(); editCaption(p, captionEl); } }, 'Edit caption') : null,
+      mine ? h('button', { class: 'sheet-item danger', onclick: async () => {
+        m.close();
+        if (!await confirmDialog('Delete this reel? This cannot be undone.', 'Delete')) return;
+        const { error } = await sb.from('posts').delete().eq('id', p.id);
+        if (error) return fail(error);
+        await sb.storage.from('media').remove(p.media.map(x => x.path));
+        removeReel(card, ctx); toast('Reel deleted');
+      } }, 'Delete reel') : null));
+  const m = modal('Reel settings', body);
+}
+
+// ---------- saved ----------
+export async function viewSaved(root, cleanups) {
+  root.append(h('header', { class: 'page-head' },
+    h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/') }, icon('back', 26)),
+    h('strong', { class: 'grow center' }, 'Saved'), h('span', { style: 'width:40px' })));
+  const list = h('div', { class: 'feed' });
+  root.append(list);
+  paginate(list, 'saved', { cleanups, onEmpty: () => list.append(h('div', { class: 'pick-empty' }, icon('bookmark', 40),
+    h('strong', {}, 'Nothing saved yet'), h('p', { class: 'muted small' }, 'Tap the bookmark on a reel to keep it here. Only you can see what you save.'))) })();
 }
 
 // ---------- stories ----------

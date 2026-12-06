@@ -18,7 +18,8 @@ function gridPaginate(grid, scope, userId, cleanups) {
     const { data, error } = await sb.rpc('feed_posts', { p_scope: scope, p_before: cursor, p_limit: 24, p_user: userId });
     loading = false;
     if (error) { done = true; sentinel.remove(); return fail(error); }
-    if (!cursor && !data.length) grid.append(h('p', { class: 'muted center pad span-all' }, scope === 'user_reels' ? 'No reels yet' : scope === 'explore' ? 'Nothing to explore yet' : 'No posts yet'));
+    if (stopped) return;
+    if (!cursor && !data.length) grid.append(h('p', { class: 'muted center pad span-all' }, scope === 'user_reels' ? 'No reels yet' : scope === 'user_reposts' ? 'No reposts yet' : scope === 'explore' ? 'Nothing to explore yet' : 'No posts yet'));
     const get = await signUrls(data.map(p => p.media[0].path));
     data.forEach(p => {
       const m = p.media[0];
@@ -34,8 +35,11 @@ function gridPaginate(grid, scope, userId, cleanups) {
   }
   const io = new IntersectionObserver(e => { if (e[0].isIntersecting) more(); }, { rootMargin: '500px' });
   io.observe(sentinel);
-  cleanups.push(() => io.disconnect());
+  let stopped = false;
+  const stop = () => { stopped = true; io.disconnect(); sentinel.remove(); };
+  cleanups.push(stop);
   more();
+  return stop;
 }
 
 // ---------- profile ----------
@@ -237,8 +241,18 @@ export async function viewProfile(root, cleanups, username) {
   }
 
   const grid = h('div', { class: 'grid rect' });
-  root.append(grid);
-  gridPaginate(grid, 'user', p.id, cleanups);
+  const tabsDef = [['user', 'grid', 'Posts'], ['user_reels', 'reels', 'Reels'], ['user_reposts', 'repost', 'Reposts']];
+  let stopGrid = null, tab = 'user';
+  const tabs = h('div', { class: 'profile-tabs', role: 'tablist' });
+  const drawTabs = () => tabs.replaceChildren(...tabsDef.map(([k, ic, label]) =>
+    h('button', { class: 'profile-tab' + (tab === k ? ' on' : ''), role: 'tab', 'aria-selected': String(tab === k), 'aria-label': label, title: label, onclick: () => showTab(k) }, icon(ic, 22))));
+  function showTab(k) {
+    tab = k; drawTabs();
+    stopGrid?.(); grid.replaceChildren();
+    stopGrid = gridPaginate(grid, k, p.id, cleanups);
+  }
+  root.append(tabs, grid);
+  showTab('user');
 }
 
 async function followList(p, which) {
@@ -439,7 +453,7 @@ export async function viewNotifications(root) {
     .eq('user_id', state.me.id).neq('type', 'follow_request').order('created_at', { ascending: false }).limit(100);
   if (error) return fail(error);
   await signUrls(data.map(n => n.actor.avatar_path));
-  const text = { like: 'liked your post.', comment: 'commented: ', follow: 'started following you.', follow_accept: 'accepted your follow request.', note_reaction: 'reacted to your note: ' };
+  const text = { like: 'liked your post.', comment: 'commented: ', follow: 'started following you.', follow_accept: 'accepted your follow request.', note_reaction: 'reacted to your note: ', repost: 'reposted your reel.' };
   list.replaceChildren(...(data.length ? data.map(n => h('a', { href: n.post_id ? '#/p/' + n.post_id : n.type === 'note_reaction' ? '#/inbox' : '#/u/' + n.actor.username, class: 'notif' + (n.is_read ? '' : ' unread') },
     avatar(n.actor.avatar_path, 44),
     h('p', { class: 'grow' }, h('strong', {}, n.actor.username), ' ', text[n.type], n.type === 'comment' || n.type === 'note_reaction' ? n.body : '', ' ',
@@ -503,6 +517,7 @@ export async function viewSettings(root) {
     h('div', { class: 'group' },
       toggle('Private account', 'Only approved followers see your posts, reels, stories and notes.', 'is_private'),
       toggle('Ghost mode', 'Watch stories without appearing in viewer lists, and read messages without sending "Seen".', 'ghost_mode'),
+      link('Saved', () => go('#/saved')),
       link('Close friends', () => manageCloseFriends()),
       link('Locked chats PIN', () => setPinDialog(false)),
       h('p', { class: 'muted small pad-x' }, 'To open locked chats, tap the app name at the top.')),

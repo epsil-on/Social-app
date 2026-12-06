@@ -1114,3 +1114,118 @@ create index stylist_messages_user_idx on public.stylist_messages (user_id, crea
 alter table public.stylist_messages enable row level security;
 create policy "own stylist chat read" on public.stylist_messages for select to authenticated using (user_id = auth.uid());
 create policy "own stylist chat clear" on public.stylist_messages for delete to authenticated using (user_id = auth.uid());
+
+-- Reels: saves, reposts, interest signals, reports
+create table public.saves (
+  user_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  post_id uuid not null references public.posts on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, post_id)
+);
+alter table public.saves enable row level security;
+create policy "own saves read" on public.saves for select to authenticated using (user_id = auth.uid());
+create policy "save as self" on public.saves for insert to authenticated
+  with check (user_id = auth.uid() and exists (select 1 from posts p where p.id = post_id));
+create policy "unsave own" on public.saves for delete to authenticated using (user_id = auth.uid());
+
+create table public.reposts (
+  user_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  post_id uuid not null references public.posts on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, post_id)
+);
+create index reposts_post_idx on public.reposts (post_id);
+alter table public.reposts enable row level security;
+create policy "reposts visible" on public.reposts for select to authenticated
+  using (public.can_view(user_id) and exists (select 1 from posts p where p.id = post_id));
+create policy "repost as self" on public.reposts for insert to authenticated
+  with check (user_id = auth.uid() and exists (select 1 from posts p where p.id = post_id and p.author_id <> auth.uid()));
+create policy "unrepost own" on public.reposts for delete to authenticated using (user_id = auth.uid());
+
+create table public.reel_feedback (
+  user_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  post_id uuid not null references public.posts on delete cascade,
+  interested boolean not null,
+  created_at timestamptz not null default now(),
+  primary key (user_id, post_id)
+);
+alter table public.reel_feedback enable row level security;
+create policy "own feedback read" on public.reel_feedback for select to authenticated using (user_id = auth.uid());
+create policy "feedback as self" on public.reel_feedback for insert to authenticated
+  with check (user_id = auth.uid() and exists (select 1 from posts p where p.id = post_id));
+create policy "feedback update own" on public.reel_feedback for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy "feedback delete own" on public.reel_feedback for delete to authenticated using (user_id = auth.uid());
+
+create table public.reports (
+  id uuid primary key default gen_random_uuid(),
+  reporter_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  post_id uuid not null references public.posts on delete cascade,
+  reason text not null check (reason in ('spam','nudity','violence','hate','bullying','false_info','scam','self_harm','ip','other')),
+  details text check (char_length(details) <= 500),
+  created_at timestamptz not null default now(),
+  unique (reporter_id, post_id)
+);
+alter table public.reports enable row level security;
+create policy "own reports read" on public.reports for select to authenticated using (reporter_id = auth.uid());
+create policy "report as self" on public.reports for insert to authenticated
+  with check (reporter_id = auth.uid() and exists (select 1 from posts p where p.id = post_id and p.author_id <> auth.uid()));
+
+-- Repost notifications
+alter table public.notifications drop constraint notifications_type_check;
+alter table public.notifications add constraint notifications_type_check
+  check (type in ('like','comment','follow','follow_request','follow_accept','note_reaction','repost'));
+create or replace function public.notify_repost() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_author uuid;
+begin
+  select author_id into v_author from posts where id = new.post_id;
+  if v_author <> new.user_id then
+    insert into notifications (user_id, actor_id, type, post_id) values (v_author, new.user_id, 'repost', new.post_id);
+  end if;
+  return new;
+end $$;
+create trigger reposts_notify after insert on public.reposts for each row execute function public.notify_repost();
+revoke execute on function public.notify_repost from anon, public, authenticated;
+
+-- feed_posts gains saved/reposted/repost_count, 'saved' and 'user_reposts' scopes,
+-- and the reels feed skips reels you reported or marked not interested (and authors you said no to twice)
+drop function public.feed_posts(text, timestamptz, integer, uuid, uuid);
+create function public.feed_posts(p_scope text, p_before timestamptz default null, p_limit integer default 12, p_user uuid default null, p_post uuid default null)
+returns table(id uuid, author_id uuid, kind text, caption text, media jsonb, created_at timestamptz, username text, full_name text, avatar_path text,
+  like_count integer, comment_count integer, liked boolean, repost_count integer, reposted boolean, saved boolean)
+language sql stable set search_path to 'public' as $$
+  select p.id, p.author_id, p.kind, p.caption, p.media, p.created_at,
+         pr.username, pr.full_name, pr.avatar_path,
+         (select count(*)::int from likes l where l.post_id = p.id),
+         (select count(*)::int from comments c where c.post_id = p.id),
+         exists (select 1 from likes l where l.post_id = p.id and l.user_id = auth.uid()),
+         (select count(*)::int from reposts r where r.post_id = p.id),
+         exists (select 1 from reposts r where r.post_id = p.id and r.user_id = auth.uid()),
+         exists (select 1 from saves s where s.post_id = p.id and s.user_id = auth.uid())
+  from posts p join profiles pr on pr.id = p.author_id
+  where (p_before is null or p.created_at < p_before)
+    and case p_scope
+      when 'following' then p.author_id = auth.uid() or exists (
+             select 1 from follows f where f.follower_id = auth.uid()
+               and f.following_id = p.author_id and f.status = 'accepted')
+      when 'favorites' then exists (select 1 from favorites fv where fv.owner_id = auth.uid() and fv.user_id = p.author_id)
+      when 'close' then exists (select 1 from close_friends cf where cf.owner_id = auth.uid() and cf.friend_id = p.author_id)
+      when 'friends' then exists (select 1 from follows a where a.follower_id = auth.uid() and a.following_id = p.author_id and a.status = 'accepted')
+                      and exists (select 1 from follows b where b.follower_id = p.author_id and b.following_id = auth.uid() and b.status = 'accepted')
+      when 'explore' then p.author_id <> auth.uid()
+      when 'reels'   then p.kind = 'reel'
+             and not exists (select 1 from reel_feedback rf where rf.user_id = auth.uid() and rf.post_id = p.id and not rf.interested)
+             and not exists (select 1 from reports rp where rp.reporter_id = auth.uid() and rp.post_id = p.id)
+             and (select count(*) from reel_feedback rf join posts q on q.id = rf.post_id
+                  where rf.user_id = auth.uid() and not rf.interested and q.author_id = p.author_id) < 2
+      when 'user'    then p.author_id = p_user
+      when 'user_reels' then p.author_id = p_user and p.kind = 'reel'
+      when 'user_reposts' then exists (select 1 from reposts r where r.post_id = p.id and r.user_id = p_user)
+      when 'saved'   then exists (select 1 from saves s where s.post_id = p.id and s.user_id = auth.uid())
+      when 'single'  then p.id = p_post
+      else false end
+  order by p.created_at desc
+  limit least(greatest(p_limit, 1), 50);
+$$;
+revoke execute on function public.feed_posts from anon, public;
+grant execute on function public.feed_posts to authenticated;

@@ -1,6 +1,6 @@
 // App shell: auth, routing, navigation, badges, realtime alerts.
 import { sb, state, h, icon, go, toast, fail, modal, busy, debounce, avatar, APP_NAME } from './core.js';
-import { viewFeed, viewPost, viewReels, openFeedMenu } from './feed.js';
+import { viewFeed, viewPost, viewReels, viewSaved, openFeedMenu } from './feed.js';
 import { viewNoteComposer } from './notes.js';
 import { viewCreateMedia } from './create.js';
 import { initCalls, stopCalls } from './calls.js';
@@ -146,6 +146,7 @@ const routes = [
   [/^#?\/?$/, viewFeed, 'home'],
   [/^#\/feed\/(favorites|close|friends)$/, viewFeed, 'home'],
   [/^#\/reels$/, viewReels, 'reels'],
+  [/^#\/saved$/, viewSaved, 'me'],
   [/^#\/create\/note$/, viewNoteComposer, 'inbox'],
   [/^#\/create(?:\/(post|story|reel))?$/, viewCreateMedia, 'create'],
   [/^#\/inbox$/, (r, c) => viewInbox(r, c, false), 'inbox'],
