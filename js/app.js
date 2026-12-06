@@ -5,7 +5,7 @@ import { viewNoteComposer } from './notes.js';
 import { viewCreateMedia } from './create.js';
 import { initCalls, stopCalls } from './calls.js';
 import { viewCallLog } from './calllog.js';
-import { viewMusic, viewArtist, viewDownloads } from './music.js';
+import { viewMusic, viewArtist, viewDownloads, viewSavedMusic } from './music.js';
 import { rememberCurrent } from './accounts.js';
 import { viewCloset, viewClosetAll, viewStyleProfile, viewStylistChat } from './closet.js';
 
@@ -90,6 +90,8 @@ function buildShell() {
     h('a', { href: '#/feed', class: 'icon-btn top-feed', 'aria-label': 'Stories, posts and reels', title: 'Feed' }, icon('arrowLeft', 24)),
     h('span', { class: 'grow' }), brand,
     h('a', { href: '#/search', class: 'icon-btn top-search', 'aria-label': 'Search' }, icon('search', 24)),
+    h('a', { href: '#/music/downloads', class: 'icon-btn top-music', 'aria-label': 'Downloads, play offline', title: 'Downloads' }, icon('download', 24)),
+    h('a', { href: '#/music/saved', class: 'icon-btn top-music', 'aria-label': 'Saved songs, play online', title: 'Saved' }, icon('bookmark', 23)),
     h('a', { href: '#/notifications', class: 'icon-btn rel', 'aria-label': 'Notifications' }, icon('bell', 24), notifBadge),
     h('a', { href: '#/inbox', class: 'icon-btn top-dms', 'aria-label': 'Back to messages', title: 'Messages' }, icon('arrowRight', 24)));
   const nav = h('nav', { class: 'bottom-nav' },
@@ -155,6 +157,7 @@ const routes = [
   [/^#\/music$/, viewMusic, 'music'],
   [/^#\/music\/artist\/(\d+)$/, viewArtist, 'music'],
   [/^#\/music\/downloads$/, viewDownloads, 'music'],
+  [/^#\/music\/saved$/, viewSavedMusic, 'music'],
   [/^#\/saved$/, viewSaved, 'me'],
   [/^#\/calls$/, viewCallLog, 'inbox'],
   [/^#\/create\/note$/, viewNoteComposer, 'inbox'],
@@ -190,6 +193,7 @@ async function render() {
   document.body.classList.toggle('in-dms', /^#\/(inbox|locked)/.test(hash));
   document.body.classList.toggle('no-brand', /^#\/(notifications|search|settings|music)/.test(hash));
   document.body.classList.toggle('no-search', /^#\/(music|closet)/.test(hash));
+  document.body.classList.toggle('in-music', /^#\/music(\/|$)/.test(hash));
   document.body.classList.toggle('in-feed', /^#\/feed(\/|$)/.test(hash));
   document.body.classList.toggle('closet-main', /^#\/closet\/?$/.test(hash));
   const main = h('div', { class: 'view' });

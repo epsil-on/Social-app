@@ -1234,3 +1234,16 @@ grant execute on function public.feed_posts to authenticated;
 drop policy "repost as self" on public.reposts;
 create policy "repost as self" on public.reposts for insert to authenticated
   with check (user_id = auth.uid() and exists (select 1 from posts p where p.id = post_id));
+
+-- Music: songs saved to listen online (downloads for offline live on the device, in IndexedDB)
+create table public.music_saves (
+  user_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  track_id text not null check (char_length(track_id) between 3 and 300),
+  track jsonb not null check (pg_column_size(track) < 4000),
+  created_at timestamptz not null default now(),
+  primary key (user_id, track_id)
+);
+alter table public.music_saves enable row level security;
+create policy "own music saves read" on public.music_saves for select to authenticated using (user_id = auth.uid());
+create policy "music save as self" on public.music_saves for insert to authenticated with check (user_id = auth.uid());
+create policy "music unsave own" on public.music_saves for delete to authenticated using (user_id = auth.uid());

@@ -99,7 +99,7 @@ const P = {
   headphones: '<path d="M4.3 13.2a7.7 7.7 0 0 1 15.4 0" stroke-width="2.3"/><g fill="currentColor" stroke="none"><rect x="4.1" y="12.6" width="3.1" height="8" rx="1.55"/><rect x="2" y="14.4" width="1.5" height="4.4" rx=".75"/><rect x="16.8" y="12.6" width="3.1" height="8" rx="1.55"/><rect x="20.5" y="14.4" width="1.5" height="4.4" rx=".75"/><rect x="8.5" y="15.5" width=".9" height="3" rx=".45"/><rect x="10" y="14" width=".9" height="6" rx=".45"/><rect x="11.55" y="12.5" width=".9" height="9" rx=".45"/><rect x="13.1" y="14" width=".9" height="6" rx=".45"/><rect x="14.6" y="15.5" width=".9" height="3" rx=".45"/></g>',
   arrowLeft: '<path d="M20 12H5"/><path d="m11 6-6 6 6 6"/>',
   arrowRight: '<path d="M4 12h15"/><path d="m13 6 6 6-6 6"/>',
-  download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
+  download: '<path d="M12 3v11"/><path d="m7.5 10 4.5 4.5 4.5-4.5"/><path d="M4 14v3.5A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V14"/>',
   chevDown: '<path d="m6 9 6 6 6-6"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
   bellOff: '<path d="M13.7 21a2 2 0 0 1-3.4 0M18.6 13A17.9 17.9 0 0 1 18 8M6.3 6.3A6 6 0 0 0 6 8c0 7-3 9-3 9h14M18 8a6 6 0 0 0-9.3-5"/><path d="M2 2l20 20"/>',

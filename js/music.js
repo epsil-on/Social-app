@@ -1,5 +1,5 @@
 // Music: search bar and the most popular artists right now (live charts from Deezer's public catalog).
-import { h, icon, go, toast, confirmDialog, debounce, compact } from './core.js';
+import { sb, state, h, icon, go, toast, fail, confirmDialog, debounce, compact } from './core.js';
 
 // Deezer's public API has no CORS headers, so it is read through JSONP.
 function deezer(path, params = {}) {
@@ -122,7 +122,7 @@ async function tx(mode, fn) {
     const r = fn(s); t.oncomplete = () => res(r?.result); t.onerror = () => rej(t.error);
   });
 }
-const savedIds = new Set();
+const savedIds = new Set();   // downloaded (offline) songs
 let savedLoaded = null;
 async function loadSavedIds() {
   savedLoaded = savedLoaded || tx('readonly', s => s.getAllKeys()).then(keys => { (keys || []).forEach(k => savedIds.add(k)); });
@@ -137,6 +137,28 @@ async function saveTrack(t) {
   savedIds.add(t.id);
 }
 async function deleteTrack(id) { await tx('readwrite', s => s.delete(id)); savedIds.delete(id); }
+
+// ---------- saved songs: an online library kept with your account ----------
+const bookmarkIds = new Set();
+let bookmarksLoaded = null, bookmarksUser = null;
+function loadBookmarks() {
+  if (bookmarksUser !== state.me.id) { bookmarksLoaded = null; bookmarkIds.clear(); bookmarksUser = state.me.id; }
+  bookmarksLoaded = bookmarksLoaded || sb.from('music_saves').select('track_id').eq('user_id', state.me.id).limit(5000)
+    .then(({ data }) => { (data || []).forEach(r => bookmarkIds.add(r.track_id)); });
+  return bookmarksLoaded;
+}
+const trackData = (t) => ({ id: t.id, title: t.title, creator: t.creator, duration: t.duration || 0, cover: typeof t.cover === 'string' ? t.cover : '',
+  url: t.url, license: t.license || null, licenseUrl: t.licenseUrl || null, source: t.source || null, preview: !!t.preview });
+async function toggleBookmark(t) {
+  if (bookmarkIds.has(t.id)) {
+    const { error } = await sb.from('music_saves').delete().eq('user_id', state.me.id).eq('track_id', t.id);
+    if (error) throw error;
+    bookmarkIds.delete(t.id); return false;
+  }
+  const { error } = await sb.from('music_saves').insert({ track_id: t.id, track: trackData(t) });
+  if (error && error.code !== '23505') throw error;
+  bookmarkIds.add(t.id); return true;
+}
 
 // ---------- one player for the music pages ----------
 class Player {
@@ -163,8 +185,11 @@ class Player {
   setIcon(b, playing) { b.replaceChildren(icon(playing ? 'pause' : 'play', 18)); b.setAttribute('aria-label', playing ? 'Pause' : 'Play'); }
   sync() { const p = !this.audio.paused; if (this.current) this.setIcon(this.current.btn, p); this.setIcon(this.btn, p); }
   toggle() { this.audio.paused ? this.audio.play() : this.audio.pause(); }
-  play(t, row, btn) {
+  async play(t, row, btn) {
     if (this.current?.t.id === t.id && this.current.row === row) return this.toggle();
+    if (t.id.startsWith('dz:')) {   // Deezer preview links expire, get a fresh one
+      try { const fresh = await deezer('track/' + t.id.slice(3)); if (fresh.preview) t.url = fresh.preview; } catch {}
+    }
     if (this.current) { this.current.row.classList.remove('playing'); this.setIcon(this.current.btn, false); }
     this.current = { t, row, btn };
     if (this.objUrl) { URL.revokeObjectURL(this.objUrl); this.objUrl = null; }
@@ -176,7 +201,7 @@ class Player {
 }
 
 // A song row. Free songs get a "save to app" button; Deezer songs are previews only.
-function trackRow(t, player, { onDelete } = {}) {
+function trackRow(t, player, { onDelete, onUnsave } = {}) {
   const playBtn = h('button', { class: 'mu-play', 'aria-label': 'Play' }, icon('play', 18));
   const coverSrc = t.coverBlob instanceof Blob ? URL.createObjectURL(t.coverBlob) : t.cover;
   const badge = t.preview ? h('span', { class: 'mu-lic' }, 'PREVIEW')
@@ -186,17 +211,32 @@ function trackRow(t, player, { onDelete } = {}) {
   if (onDelete) {
     action = h('button', { class: 'mu-dl', 'aria-label': 'Remove ' + t.title, title: 'Remove from downloads', onclick: () => onDelete(t, row) }, icon('trash', 19));
   } else if (!t.preview) {
-    action = h('button', { class: 'mu-dl', title: 'Save to the app' });
-    const paint = () => { const s = savedIds.has(t.id); action.classList.toggle('saved', s); action.replaceChildren(icon(s ? 'check' : 'download', 20)); action.setAttribute('aria-label', s ? 'Saved in the app' : 'Save ' + t.title + ' to the app'); };
+    action = h('button', { class: 'mu-dl', title: 'Download to listen offline' });
+    const paint = () => { const s = savedIds.has(t.id); action.classList.toggle('saved', s); action.replaceChildren(icon(s ? 'check' : 'download', 20)); action.setAttribute('aria-label', s ? 'Downloaded' : 'Download ' + t.title); };
     paint(); loadSavedIds().then(paint).catch(() => {});
     action.onclick = async () => {
-      if (savedIds.has(t.id)) return toast('Already in your downloads');
+      if (savedIds.has(t.id)) return toast('Already downloaded');
       action.disabled = true; action.classList.add('busy');
       try {
         await saveTrack(t); paint();
-        toast(`Saved in Lumen. ${t.license === 'cc0' || t.license === 'pdm' ? 'Free to use.' : 'Credit ' + t.creator + ' if you share it.'}`);
+        toast(`Downloaded. It plays even offline. ${t.license === 'cc0' || t.license === 'pdm' ? '' : 'Credit ' + t.creator + ' if you share it.'}`);
       } catch { toast('Download failed. Try again', 'error'); }
       action.disabled = false; action.classList.remove('busy');
+    };
+  }
+  let mark = null;
+  if (!onDelete) {
+    mark = h('button', { class: 'mu-dl mu-mark', title: 'Save to listen online' });
+    const paintMark = () => { const on = bookmarkIds.has(t.id); mark.classList.toggle('on', on); mark.replaceChildren(icon('bookmark', 19)); mark.setAttribute('aria-label', on ? 'Remove from saved' : 'Save ' + t.title); };
+    paintMark(); loadBookmarks().then(paintMark).catch(() => {});
+    mark.onclick = async () => {
+      mark.disabled = true;
+      try {
+        const on = await toggleBookmark(t); paintMark();
+        toast(on ? 'Saved. Listen to it any time you are online' : 'Removed from saved');
+        if (!on) onUnsave?.(t, row);
+      } catch (e) { fail(e); }
+      mark.disabled = false;
     };
   }
   const row = h('div', { class: 'mu-track' },
@@ -204,7 +244,7 @@ function trackRow(t, player, { onDelete } = {}) {
     h('div', { class: 'mu-track-text' },
       h('strong', {}, t.title),
       h('span', { class: 'muted small' }, t.creator + (t.duration ? ' · ' + mmss(t.duration) : ''))),
-    badge, action, playBtn);
+    badge, mark, action, playBtn);
   playBtn.onclick = () => player.play(t, row, playBtn);
   return row;
 }
@@ -261,12 +301,6 @@ export async function viewMusic(root, cleanups) {
   const row = h('div', { class: 'mu-row' }, ...Array.from({ length: 6 }, () => h('div', { class: 'mu-artist skel' }, h('i'), h('b'))));
   const popular = h('section', { class: 'mu-popular', 'aria-label': 'Popular artists' }, row);
 
-  // Downloads entry
-  const dlCount = h('span', { class: 'muted small' }, '');
-  const dlEntry = h('button', { class: 'mu-dl-entry', onclick: () => go('#/music/downloads') },
-    h('span', { class: 'mu-dl-ic' }, icon('download', 20)), h('span', { class: 'grow' }, h('strong', {}, 'Your downloads'), dlCount), icon('back', 16, 'flip'));
-  loadSavedIds().then(() => { dlCount.textContent = savedIds.size ? `${savedIds.size} song${savedIds.size > 1 ? 's' : ''} saved in the app` : 'Songs you save play here, even offline'; }).catch(() => { dlCount.textContent = 'Not available in this browser'; });
-
   // Free music feed
   let genre = '';
   const chips = h('div', { class: 'mu-genres' });
@@ -276,9 +310,9 @@ export async function viewMusic(root, cleanups) {
   drawChips();
   const free = h('section', { class: 'mu-free' },
     h('h3', { class: 'mu-title' }, 'Free music'),
-    h('p', { class: 'muted small mu-sub' }, 'Full songs artists released for free. Play them here and save them in the app.'),
+    h('p', { class: 'muted small mu-sub' }, 'Full songs artists released for free. Save them or download them to listen offline.'),
     chips, feed.list, feed.sentinel);
-  const home = h('div', {}, popular, h('hr', { class: 'mu-line' }), dlEntry, h('hr', { class: 'mu-line' }), free);
+  const home = h('div', {}, popular, h('hr', { class: 'mu-line' }), free);
   root.append(h('div', { class: 'music' }, bar, h('hr', { class: 'mu-line' }), results, home), player.el);
 
   popularArtists().then(list => {
@@ -302,7 +336,7 @@ export async function viewMusic(root, cleanups) {
     results.replaceChildren(
       h('h3', { class: 'mu-title' }, 'Artists'), artistsBox,
       h('h3', { class: 'mu-title mu-gap' }, 'Songs'), songsBox,
-      h('h3', { class: 'mu-title mu-gap' }, 'Free songs'), h('p', { class: 'muted small mu-sub' }, 'Full songs you can save in the app'),
+      h('h3', { class: 'mu-title mu-gap' }, 'Free songs'), h('p', { class: 'muted small mu-sub' }, 'Full songs you can save or download'),
       searchFeed.list, searchFeed.sentinel);
     io.observe(searchFeed.sentinel);
     searchFeed.more();
@@ -317,19 +351,37 @@ export async function viewMusic(root, cleanups) {
   clearBtn.onclick = (e) => { e.preventDefault(); input.value = ''; search(); input.focus(); };
 }
 
+export async function viewSavedMusic(root, cleanups) {
+  const player = new Player(cleanups);
+  const list = h('div', { class: 'mu-tracks free' }, h('div', { class: 'spinner' }));
+  const note = h('p', { class: 'muted small center mu-note' });
+  root.append(h('header', { class: 'page-head mu-head' },
+    h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/music') }, icon('back', 26)),
+    h('strong', { class: 'grow center' }, 'Saved'), h('span', { style: 'width:40px' })),
+    h('div', { class: 'music' }, list, note), player.el);
+  const { data, error } = await sb.from('music_saves').select('track_id,track').eq('user_id', state.me.id).order('created_at', { ascending: false }).limit(1000);
+  if (error) { list.replaceChildren(); return fail(error); }
+  await loadBookmarks(); loadSavedIds().catch(() => {});
+  const empty = () => h('div', { class: 'pick-empty' }, icon('bookmark', 38), h('strong', {}, 'No saved songs yet'),
+    h('p', { class: 'muted small' }, 'Tap the bookmark next to a song to keep it here. Saved songs play when you are online.'));
+  const count = () => { const n = list.querySelectorAll('.mu-track').length; note.textContent = n ? `${n} song${n > 1 ? 's' : ''} · needs internet to play. Download a song to play it offline.` : ''; if (!n) list.replaceChildren(empty()); };
+  list.replaceChildren(...(data.length ? data.map(r => trackRow(r.track, player, { onUnsave: (t, row) => { row.remove(); count(); } })) : [empty()]));
+  count();
+}
+
 export async function viewDownloads(root, cleanups) {
   const player = new Player(cleanups);
   const list = h('div', { class: 'mu-tracks free' }, h('div', { class: 'spinner' }));
   const usage = h('p', { class: 'muted small center mu-note' });
   root.append(h('header', { class: 'page-head mu-head' },
     h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/music') }, icon('back', 26)),
-    h('strong', { class: 'grow center' }, 'Your downloads'), h('span', { style: 'width:40px' })),
+    h('strong', { class: 'grow center' }, 'Downloads'), h('span', { style: 'width:40px' })),
     h('div', { class: 'music' }, list, usage), player.el);
   const draw = async () => {
     let items = [];
     try { items = await listSaved(); } catch { list.replaceChildren(h('p', { class: 'muted center pad' }, 'Downloads are not available in this browser.')); return; }
     list.replaceChildren(...(items.length ? items.map(t => trackRow(t, player, { onDelete })) : [h('div', { class: 'pick-empty' }, icon('download', 38),
-      h('strong', {}, 'No downloads yet'), h('p', { class: 'muted small' }, 'Tap the arrow next to a free song to keep it here. It plays even without internet.'))]));
+      h('strong', {}, 'No downloads yet'), h('p', { class: 'muted small' }, 'Tap the download arrow next to a free song. Downloaded songs play even without internet.'))]));
     const bytes = items.reduce((n, t) => n + (t.audio?.size || 0) + (t.coverBlob?.size || 0), 0);
     usage.textContent = items.length ? `${items.length} song${items.length > 1 ? 's' : ''} · ${(bytes / 1048576).toFixed(1)} MB on this device, inside Lumen` : '';
   };

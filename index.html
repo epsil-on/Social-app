@@ -130,6 +130,8 @@ textarea.input{resize:vertical}
 .topbar .top-feed{display:none}
 .in-dms .topbar .top-feed{display:grid;margin-left:-10px}
 .topbar .top-dms{display:none}
+.topbar .top-music{display:none}
+.in-music .topbar .top-music{display:inline-flex}
 .in-feed .topbar .top-dms{display:grid}
 .closet-main .topbar .brand-small{visibility:hidden}
 .closet-main .closet-head{position:fixed;z-index:21;top:env(safe-area-inset-top);left:50%;transform:translateX(-50%);width:100%;max-width:520px;height:calc(var(--top-h) - env(safe-area-inset-top));margin:0;padding:0 58px 0 6px;border:0;background:transparent;display:flex;align-items:center;pointer-events:none}
@@ -199,6 +201,8 @@ button.mu-artist{color:inherit;padding:0}
 .mu-dl-entry .grow{display:flex;flex-direction:column;gap:2px}
 .mu-dl-ic{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--fg);color:var(--bg);flex:none}
 .mu-dl.saved{color:#1db954}
+.mu-mark.on svg{fill:currentColor}
+.mu-track .mu-dl{width:32px}
 .mu-gap{margin-top:18px}
 .mu-results .mu-row{margin-bottom:4px}
 .reels-fab{position:fixed;z-index:25;right:max(18px,calc((100vw - 520px) / 2 + 18px));bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 18px);width:48px;height:48px;border-radius:50%;display:grid;place-items:center;color:#111;background:#f2f2f2;box-shadow:0 4px 14px rgba(0,0,0,.12);transition:transform .35s cubic-bezier(.2,.8,.2,1),opacity .3s;animation:fabIn .35s cubic-bezier(.2,.8,.2,1)}
