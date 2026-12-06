@@ -164,7 +164,31 @@ export async function shareToDM(p) {
 }
 
 // ---------- views ----------
-export async function viewFeed(root, cleanups) {
+export const FEEDS = {
+  following: { label: 'Following', ic: 'home', desc: 'Everyone you follow' },
+  favorites: { label: 'Favorites', ic: 'star', desc: 'People you starred' },
+  close: { label: 'Close friends', ic: 'star', desc: 'Your close friends list' },
+  friends: { label: 'Friends', ic: 'users', desc: 'People who follow you back' },
+};
+
+export async function viewFeed(root, cleanups, scope) {
+  if (scope && FEEDS[scope]) {
+    const f = FEEDS[scope];
+    const list = h('div', { class: 'posts' });
+    root.append(h('div', { class: 'feed-banner ' + scope },
+      h('span', { class: 'feed-banner-ic' }, icon(f.ic, 18)),
+      h('div', { class: 'grow' }, h('strong', {}, f.label), h('div', { class: 'small' }, f.desc + ' · posts and reels')),
+      scope === 'favorites' ? h('button', { class: 'feed-banner-btn', onclick: () => manageFavorites().then(() => go(location.hash)) }, 'Edit') : null,
+      scope === 'close' ? h('button', { class: 'feed-banner-btn', onclick: async () => { const m = await import('./create.js'); await m.manageCloseFriends(); go(location.hash); } }, 'Edit') : null,
+      h('button', { class: 'feed-banner-x', 'aria-label': 'Back to Following', onclick: () => go('#/') }, icon('x', 16))), list);
+    const empty = {
+      favorites: ['No posts from favorites yet', 'Star people from their profile, or tap Edit to choose your favorites.'],
+      close: ['No posts from close friends yet', 'Add people to your close friends list with Edit.'],
+      friends: ['No posts from friends yet', 'Friends are people you follow who also follow you back.'],
+    }[scope];
+    paginate(list, scope, { cleanups, onEmpty: () => list.append(h('div', { class: 'empty-feed' }, h('strong', {}, empty[0]), h('p', { class: 'muted' }, empty[1]))) })();
+    return;
+  }
   const tray = h('div', { class: 'tray' });
   const list = h('div', { class: 'posts' });
   root.append(tray, list);
@@ -177,6 +201,60 @@ export async function viewFeed(root, cleanups) {
     paginate(sug, 'explore', { cleanups })();
   } });
   loadMore();
+}
+
+// Menu opened by tapping the app name outside Messages
+export function openFeedMenu() {
+  const current = (location.hash.match(/^#\/feed\/(\w+)/) || [])[1] || 'following';
+  const close = () => wrap.remove();
+  const item = (key) => {
+    const f = FEEDS[key];
+    return h('button', { class: 'fm-item ' + key + (current === key ? ' on' : ''), onclick: () => { close(); go(key === 'following' ? '#/' : '#/feed/' + key); } },
+      h('span', { class: 'fm-ic' }, icon(f.ic, 20)),
+      h('div', { class: 'grow' }, h('strong', {}, f.label), h('div', { class: 'small muted' }, f.desc)),
+      current === key ? icon('check', 18) : null);
+  };
+  const wrap = h('div', { class: 'fm-wrap', onclick: (e) => { if (e.target === wrap) close(); } },
+    h('div', { class: 'fm' }, ...Object.keys(FEEDS).map(item),
+      h('div', { class: 'fm-foot' },
+        h('button', { class: 'link-btn small', onclick: () => { close(); manageFavorites(); } }, 'Edit favorites'),
+        h('button', { class: 'link-btn small', onclick: async () => { close(); (await import('./create.js')).manageCloseFriends(); } }, 'Edit close friends'))));
+  document.body.append(wrap);
+  window.addEventListener('hashchange', close, { once: true });
+}
+
+export function manageFavorites() {
+  return new Promise(async (resolve) => {
+    const list = h('div', { class: 'list' }, h('div', { class: 'spinner' }));
+    const q = h('input', { type: 'search', class: 'input', placeholder: 'Search people to add' });
+    const results = h('div', { class: 'list' });
+    modal('Favorites', [h('p', { class: 'muted small' }, 'Posts from favorites show in the Favorites feed. People are not told you added them.'),
+      q, results, h('h4', {}, 'Your favorites'), list], { onClose: () => resolve() });
+    let ids = new Set();
+    async function load() {
+      const { data, error } = await sb.from('favorites').select('user_id, profiles!favorites_user_id_fkey(id,username,full_name,avatar_path)').eq('owner_id', state.me.id).order('created_at', { ascending: false });
+      if (error) return fail(error);
+      ids = new Set(data.map(r => r.user_id));
+      await signUrls(data.map(r => r.profiles.avatar_path));
+      list.replaceChildren(...(data.length ? data.map(r => userRow(r.profiles, h('button', { class: 'btn ghost small', onclick: async () => {
+        const { error: e2 } = await sb.from('favorites').delete().eq('owner_id', state.me.id).eq('user_id', r.user_id);
+        if (e2) return fail(e2); load(); search();
+      } }, 'Remove'))) : [h('p', { class: 'muted center' }, 'No favorites yet')]));
+    }
+    async function search() {
+      if (!q.value.trim()) return results.replaceChildren();
+      try {
+        const users = await searchUsers(q.value, 10);
+        await signUrls(users.map(u => u.avatar_path));
+        results.replaceChildren(...users.map(u => userRow(u, ids.has(u.id) ? h('span', { class: 'muted small' }, 'Added') : h('button', { class: 'btn primary small', onclick: async () => {
+          const { error } = await sb.from('favorites').insert({ user_id: u.id });
+          if (error) return fail(error); load(); search();
+        } }, 'Add'))));
+      } catch (e) { fail(e); }
+    }
+    let t; q.oninput = () => { clearTimeout(t); t = setTimeout(search, 300); };
+    load();
+  });
 }
 
 export async function viewPost(root, cleanups, id) {

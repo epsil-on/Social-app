@@ -1,6 +1,6 @@
 // App shell: auth, routing, navigation, badges, realtime alerts.
 import { sb, state, h, icon, go, toast, fail, modal, busy, debounce, avatar, APP_NAME } from './core.js';
-import { viewFeed, viewPost, viewReels } from './feed.js';
+import { viewFeed, viewPost, viewReels, openFeedMenu } from './feed.js';
 import { viewNoteComposer } from './notes.js';
 import { viewCreateMedia, openCreateMenu } from './create.js';
 import { initCalls, stopCalls } from './calls.js';
@@ -74,7 +74,10 @@ function authScreen(mode = 'signin') {
 let shell = null;
 function buildShell() {
   // Tapping the app name opens the locked chats (asks for the PIN)
-  const brand = h('button', { class: 'brand-small', 'aria-label': APP_NAME + ' - locked chats', onclick: unlockLocked }, APP_NAME);
+  // In Messages the app name opens locked chats; everywhere else it opens the feed menu
+  const inDMs = () => /^#\/(inbox|locked)/.test(location.hash);
+  const brand = h('button', { class: 'brand-small', 'aria-label': APP_NAME, onclick: () => inDMs() ? unlockLocked() : openFeedMenu() },
+    APP_NAME, h('span', { class: 'brand-caret' }, icon('back', 14)));
   const notifBadge = h('span', { class: 'dot-badge', hidden: true });
   const dmBadge = h('span', { class: 'dot-badge count', hidden: true });
   const navAv = h('span', { class: 'nav-av' });
@@ -138,6 +141,7 @@ function startGlobalRealtime() {
 // ---------- router ----------
 const routes = [
   [/^#?\/?$/, viewFeed, 'home'],
+  [/^#\/feed\/(favorites|close|friends)$/, viewFeed, 'home'],
   [/^#\/reels$/, viewReels, 'reels'],
   [/^#\/create\/note$/, viewNoteComposer, 'inbox'],
   [/^#\/create(?:\/(post|story|reel))?$/, viewCreateMedia, 'create'],
@@ -165,6 +169,7 @@ async function render() {
   if (!view) { go('#/'); return; }
   if (hash.startsWith('#/u/') && match[1].toLowerCase() === state.me.username) key = 'me';
   shell.nav.querySelectorAll('[data-r]').forEach(a => a.classList.toggle('on', a.dataset.r === key));
+  document.body.classList.toggle('in-dms', /^#\/(inbox|locked)/.test(hash));
   const main = h('div', { class: 'view' });
   shell.main.replaceChildren(main);
   shell.main.scrollTop = 0;

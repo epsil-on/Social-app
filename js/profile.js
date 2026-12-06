@@ -114,12 +114,23 @@ export async function viewProfile(root, cleanups, username) {
       }
       go(location.hash);
     };
+    const favBtn = h('button', { class: 'btn ghost square fav-btn', 'aria-label': 'Add to favorites', title: 'Favorites' }, icon('star', 20));
+    let isFav = false;
+    const drawFav = () => { favBtn.classList.toggle('on', isFav); favBtn.setAttribute('aria-label', isFav ? 'Remove from favorites' : 'Add to favorites'); };
+    sb.from('favorites').select('user_id').eq('owner_id', state.me.id).eq('user_id', p.id).maybeSingle().then(({ data }) => { isFav = !!data; drawFav(); });
+    favBtn.onclick = async () => {
+      const was = isFav; isFav = !was; drawFav();
+      const { error: err } = was ? await sb.from('favorites').delete().eq('owner_id', state.me.id).eq('user_id', p.id)
+                                 : await sb.from('favorites').insert({ user_id: p.id });
+      if (err) { isFav = was; drawFav(); return fail(err); }
+      toast(isFav ? 'Added to favorites' : 'Removed from favorites');
+    };
     actions = h('div', { class: 'profile-actions' }, followBtn,
       h('button', { class: 'btn ghost grow', onclick: async () => {
         const { data, error: err } = await sb.rpc('start_direct', { p_other: p.id });
         if (err) return fail(err);
         go('#/c/' + data);
-      } }, 'Message'));
+      } }, 'Message'), favBtn);
   }
 
   const highlightsRow = h('div', { class: 'highlights' });

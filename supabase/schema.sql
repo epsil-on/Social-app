@@ -990,3 +990,20 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke execute on function public.get_inbox() from public, anon;
 grant execute on function public.get_inbox() to authenticated;
+
+-- =========================================================
+-- FAVORITES + extra feed scopes (favorites, close, friends)
+-- =========================================================
+create table public.favorites (
+  owner_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  user_id uuid not null references public.profiles on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (owner_id, user_id),
+  check (owner_id <> user_id)
+);
+alter table public.favorites enable row level security;
+create policy "own favorites" on public.favorites for select to authenticated using (owner_id = auth.uid());
+create policy "add favorite" on public.favorites for insert to authenticated with check (owner_id = auth.uid());
+create policy "remove favorite" on public.favorites for delete to authenticated using (owner_id = auth.uid());
+-- feed_posts() gained scopes: 'favorites' (my favorites), 'close' (my close friends list),
+-- 'friends' (people I follow who follow me back). Full body: migration favorites_and_feed_scopes.

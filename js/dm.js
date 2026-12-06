@@ -5,50 +5,98 @@ import { loadNotes } from './notes.js';
 import { startCall, callLabel } from './calls.js';
 import { refreshBadges } from './app.js';
 
-// ---------- locked chats PIN ----------
+// ---------- locked chats PIN (full-screen keypad) ----------
+// Shows a PIN pad. onSubmit(pin) returns an error message to stay open, or nothing to close.
+function pinScreen({ title, subtitle, submitLabel = 'Continue', onSubmit }) {
+  return new Promise((resolve) => {
+    let value = '', busyNow = false;
+    const dots = h('div', { class: 'pin-dots' });
+    const msg = h('div', { class: 'pin-msg' });
+    const titleEl = h('h2', { class: 'pin-title' }, title);
+    const subEl = h('p', { class: 'pin-sub' }, subtitle);
+    const goBtn = h('button', { class: 'pin-go', disabled: true }, submitLabel);
+    const card = h('div', { class: 'pin-card' },
+      h('div', { class: 'pin-lock' }, icon('lock', 30)), titleEl, subEl, dots, msg);
+    const key = (label, fn, cls = '') => h('button', { class: 'pin-key ' + cls, type: 'button', onclick: fn }, label);
+    const pad = h('div', { class: 'pin-pad' },
+      ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => key(String(n), () => press(String(n)))),
+      key('Cancel', () => close(null), 'small'), key('0', () => press('0')),
+      key(icon('back', 22), () => press('del'), 'small'));
+    const wrap = h('div', { class: 'pin-screen' }, card, pad, goBtn);
+    document.body.append(wrap);
+    const draw = () => {
+      dots.replaceChildren(...Array.from({ length: Math.max(4, value.length) }, (_, i) => h('i', { class: i < value.length ? 'on' : '' })));
+      goBtn.disabled = value.length < 4 || busyNow;
+    };
+    const press = (k) => {
+      if (busyNow) return;
+      msg.textContent = '';
+      if (k === 'del') value = value.slice(0, -1);
+      else if (value.length < 8) value += k;
+      draw();
+    };
+    const onKey = (e) => {
+      if (/^\d$/.test(e.key)) press(e.key);
+      else if (e.key === 'Backspace') press('del');
+      else if (e.key === 'Enter') submit();
+      else if (e.key === 'Escape') close(null);
+    };
+    document.addEventListener('keydown', onKey);
+    function close(result) { document.removeEventListener('keydown', onKey); wrap.remove(); resolve(result); }
+    async function submit() {
+      if (value.length < 4 || busyNow) return;
+      busyNow = true; draw();
+      const err = await onSubmit(value, { setText: (t, s) => { titleEl.textContent = t; subEl.textContent = s; } });
+      busyNow = false;
+      if (err === 'next') { value = ''; draw(); return; }
+      if (err) { msg.textContent = err; value = ''; card.classList.add('shake'); navigator.vibrate?.(120); setTimeout(() => card.classList.remove('shake'), 400); draw(); return; }
+      close(true);
+    }
+    goBtn.onclick = submit;
+    window.addEventListener('hashchange', () => { if (wrap.isConnected) close(null); }, { once: true });
+    draw();
+  });
+}
+
 export async function unlockLocked() {
   if (state.lockUnlocked) return go('#/locked');
   const { data: hasPin, error } = await sb.rpc('has_lock_pin');
   if (error) return fail(error);
   if (!hasPin) return setPinDialog(true);
-  const input = h('input', { class: 'input pin', type: 'password', inputmode: 'numeric', maxlength: 8, autocomplete: 'off', placeholder: 'PIN' });
-  const btn = h('button', { class: 'btn primary block', type: 'submit' }, 'Unlock');
-  const form = h('form', { class: 'col gap' }, h('p', { class: 'muted' }, 'Enter your PIN to open locked chats.'), input, btn);
-  const m = modal('Locked chats', form);
-  setTimeout(() => input.focus(), 50);
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    busy(btn, true);
-    const { data: ok, error: err } = await sb.rpc('verify_lock_pin', { p_pin: input.value });
-    busy(btn, false);
-    if (err) return fail(err);
-    if (!ok) { input.value = ''; input.classList.add('shake'); setTimeout(() => input.classList.remove('shake'), 400); return toast('Wrong PIN', 'error'); }
-    state.lockUnlocked = true; m.close(); go('#/locked');
-  };
+  const ok = await pinScreen({
+    title: 'Locked chats', subtitle: 'Enter your PIN to open your hidden chats', submitLabel: 'Unlock',
+    onSubmit: async (pin) => {
+      const { data, error: err } = await sb.rpc('verify_lock_pin', { p_pin: pin });
+      if (err) return err.message;
+      return data ? null : 'Wrong PIN. Try again.';
+    },
+  });
+  if (ok) { state.lockUnlocked = true; go('#/locked'); }
 }
 
 export async function setPinDialog(firstTime) {
   const { data: hasPin } = await sb.rpc('has_lock_pin');
-  const old = h('input', { class: 'input pin', type: 'password', inputmode: 'numeric', maxlength: 8, placeholder: 'Current PIN' });
-  const pin = h('input', { class: 'input pin', type: 'password', inputmode: 'numeric', maxlength: 8, placeholder: 'New PIN (4-8 digits)' });
-  const pin2 = h('input', { class: 'input pin', type: 'password', inputmode: 'numeric', maxlength: 8, placeholder: 'Repeat new PIN' });
-  const btn = h('button', { class: 'btn primary block', type: 'submit' }, 'Save PIN');
-  const form = h('form', { class: 'col gap' },
-    h('p', { class: 'muted' }, firstTime ? 'Locked chats are hidden from your inbox. Tap the app name at the top to open them. Set a PIN first.'
-      : 'Change the PIN that protects your locked chats.'),
-    hasPin ? old : null, pin, pin2, btn);
-  const m = modal(hasPin ? 'Change PIN' : 'Set a PIN', form);
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    if (!/^\d{4,8}$/.test(pin.value)) return toast('PIN must be 4 to 8 digits', 'error');
-    if (pin.value !== pin2.value) return toast('PINs do not match', 'error');
-    busy(btn, true);
-    const { error } = await sb.rpc('set_lock_pin', { p_old: hasPin ? old.value : null, p_new: pin.value });
-    busy(btn, false);
-    if (error) return fail(error);
-    m.close(); toast('PIN saved');
-    if (firstTime) { state.lockUnlocked = true; go('#/locked'); }
-  };
+  let step = hasPin ? 'current' : 'new', oldPin = null, newPin = null;
+  const ok = await pinScreen({
+    title: hasPin ? 'Change PIN' : 'Create a PIN',
+    subtitle: hasPin ? 'Enter your current PIN' : (firstTime ? 'Locked chats stay hidden behind this PIN. Choose 4 to 8 digits.' : 'Choose 4 to 8 digits'),
+    submitLabel: 'Continue',
+    onSubmit: async (pin, ui) => {
+      if (step === 'current') {
+        const { data } = await sb.rpc('verify_lock_pin', { p_pin: pin });
+        if (!data) return 'Wrong PIN. Try again.';
+        oldPin = pin; step = 'new'; ui.setText('Change PIN', 'Choose a new PIN (4 to 8 digits)'); return 'next';
+      }
+      if (step === 'new') { newPin = pin; step = 'confirm'; ui.setText(hasPin ? 'Change PIN' : 'Create a PIN', 'Enter the same PIN again'); return 'next'; }
+      if (pin !== newPin) { step = 'new'; newPin = null; ui.setText(hasPin ? 'Change PIN' : 'Create a PIN', 'Choose 4 to 8 digits'); return 'The PINs did not match. Start again.'; }
+      const { error } = await sb.rpc('set_lock_pin', { p_old: oldPin, p_new: pin });
+      if (error) return error.message;
+      return null;
+    },
+  });
+  if (!ok) return;
+  toast('PIN saved');
+  if (firstTime) { state.lockUnlocked = true; go('#/locked'); }
 }
 
 // ---------- inbox ----------
@@ -74,12 +122,24 @@ function convRow(c) {
 
 export async function viewInbox(root, cleanups, locked = false) {
   if (locked && !state.lockUnlocked) return unlockLocked();
-  const title = h('h2', { class: 'inbox-title' }, locked ? 'Locked chats' : 'Messages');
-  if (!locked) longPress(title, unlockLocked);
-  root.append(h('div', { class: 'inbox-head' }, title, h('span', { class: 'grow' }),
-    locked ? h('button', { class: 'btn ghost small', onclick: () => { state.lockUnlocked = false; go('#/inbox'); } }, icon('lock', 16), ' Hide') : null,
-    h('button', { class: 'icon-btn', 'aria-label': 'New group', onclick: newGroup }, icon('users', 24)),
-    h('button', { class: 'icon-btn', 'aria-label': 'New message', onclick: newMessage }, icon('edit', 24))));
+  const lockedCount = h('span');
+  if (locked) {
+    root.append(h('div', { class: 'locked-hero' },
+      h('div', { class: 'locked-hero-top' },
+        h('button', { class: 'locked-back', 'aria-label': 'Back to messages', onclick: () => go('#/inbox') }, icon('back', 22)),
+        h('span', { class: 'grow' }),
+        h('button', { class: 'locked-pill', onclick: () => setPinDialog(false) }, icon('settings', 15), 'Change PIN'),
+        h('button', { class: 'locked-pill solid', onclick: () => { state.lockUnlocked = false; go('#/inbox'); } }, icon('lock', 15), 'Lock')),
+      h('div', { class: 'locked-hero-body' },
+        h('div', { class: 'locked-icon' }, icon('lock', 28)),
+        h('div', {}, h('h2', {}, 'Locked chats'), h('p', {}, lockedCount)))));
+  } else {
+    const title = h('h2', { class: 'inbox-title' }, 'Messages');
+    longPress(title, unlockLocked);
+    root.append(h('div', { class: 'inbox-head' }, title, h('span', { class: 'grow' }),
+      h('button', { class: 'icon-btn', 'aria-label': 'New group', onclick: newGroup }, icon('users', 24)),
+      h('button', { class: 'icon-btn', 'aria-label': 'New message', onclick: newMessage }, icon('edit', 24))));
+  }
 
   const notesRow = h('div', { class: 'notes-row' });
   if (!locked) { root.append(notesRow); loadNotes(notesRow); }
@@ -107,6 +167,8 @@ export async function viewInbox(root, cleanups, locked = false) {
     const { data, error } = await sb.rpc('get_inbox');
     if (error) return fail(error);
     convs = data;
+    const nLocked = convs.filter(c => c.is_locked).length;
+    lockedCount.textContent = nLocked ? `${nLocked} hidden chat${nLocked === 1 ? '' : 's'} · only visible with your PIN` : 'Only visible with your PIN';
     await signUrls(convs.map(c => c.peer_avatar));
     draw();
   }
