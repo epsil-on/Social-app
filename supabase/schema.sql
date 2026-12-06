@@ -875,7 +875,118 @@ create trigger note_reactions_notify after insert or update of emoji on public.n
 
 -- =========================================================
 -- CALLS (voice/video) + CHAT SETTINGS
--- See migration calls_and_chat_settings: direct_conversation(), calls table + calls_guard trigger,
--- is_call_participant() with realtime.messages policies for private "call:<id>" broadcast channels,
--- messages.call_id, conversation_members.muted/theme/font, get_inbox() with is_muted + last_call_id.
 -- =========================================================
+create or replace function public.direct_conversation(p_other uuid)
+returns uuid language sql stable security definer set search_path = public as $$
+  select c.id from conversations c
+    join conversation_members a on a.conversation_id = c.id and a.user_id = auth.uid() and a.status = 'accepted'
+    join conversation_members b on b.conversation_id = c.id and b.user_id = p_other and b.status = 'accepted'
+   where not c.is_group limit 1;
+$$;
+revoke execute on function public.direct_conversation(uuid) from public, anon;
+grant execute on function public.direct_conversation(uuid) to authenticated;
+
+create table public.calls (
+  id uuid primary key default gen_random_uuid(),
+  conversation_id uuid not null references public.conversations on delete cascade,
+  caller_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  callee_id uuid not null references public.profiles on delete cascade,
+  video boolean not null default false,
+  status text not null default 'ringing' check (status in ('ringing','accepted','declined','missed','ended','busy','failed')),
+  created_at timestamptz not null default now(),
+  answered_at timestamptz,
+  ended_at timestamptz,
+  check (caller_id <> callee_id)
+);
+create index calls_callee_idx on public.calls (callee_id, created_at desc);
+alter table public.calls enable row level security;
+create policy "participants see call" on public.calls for select to authenticated using (auth.uid() in (caller_id, callee_id));
+create policy "call chat partners" on public.calls for insert to authenticated
+  with check (caller_id = auth.uid() and status = 'ringing' and conversation_id = public.direct_conversation(callee_id));
+create policy "participants update call" on public.calls for update to authenticated
+  using (auth.uid() in (caller_id, callee_id)) with check (auth.uid() in (caller_id, callee_id));
+revoke update on public.calls from authenticated, anon;
+grant update (status) on public.calls to authenticated;
+
+create or replace function public.calls_guard() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    new.created_at := now(); new.answered_at := null; new.ended_at := null; new.status := 'ringing';
+    return new;
+  end if;
+  if old.status not in ('ringing','accepted') then raise exception 'call already finished'; end if;
+  if new.status = 'accepted' then
+    if old.status <> 'ringing' or auth.uid() <> old.callee_id then raise exception 'only the person called can answer'; end if;
+    new.answered_at := now();
+  elsif new.status in ('declined','busy') then
+    if old.status <> 'ringing' or auth.uid() <> old.callee_id then raise exception 'not allowed'; end if;
+    new.ended_at := now();
+  elsif new.status = 'missed' then
+    if old.status <> 'ringing' then raise exception 'not allowed'; end if;
+    new.ended_at := now();
+  elsif new.status in ('ended','failed') then
+    new.ended_at := now();
+  elsif new.status = 'ringing' then
+    raise exception 'not allowed';
+  end if;
+  return new;
+end $$;
+revoke execute on function public.calls_guard() from public, anon, authenticated;
+create trigger calls_guard before insert or update on public.calls for each row execute function public.calls_guard();
+alter publication supabase_realtime add table public.calls;
+
+create or replace function public.is_call_participant(p_topic text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select p_topic ~ '^call:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+     and exists (select 1 from calls where id = substring(p_topic from 6)::uuid
+                 and auth.uid() in (caller_id, callee_id)
+                 and created_at > now() - interval '6 hours');
+$$;
+revoke execute on function public.is_call_participant(text) from public, anon;
+grant execute on function public.is_call_participant(text) to authenticated;
+create policy "call participants receive signals" on realtime.messages for select to authenticated
+  using (extension = 'broadcast' and public.is_call_participant(realtime.topic()));
+create policy "call participants send signals" on realtime.messages for insert to authenticated
+  with check (extension = 'broadcast' and public.is_call_participant(realtime.topic()));
+
+alter table public.messages
+  add column call_id uuid references public.calls on delete set null,
+  drop constraint messages_check,
+  add constraint messages_has_content check (body <> '' or media_path is not null or shared_post_id is not null or call_id is not null);
+
+alter table public.conversation_members
+  add column muted boolean not null default false,
+  add column theme text check (theme in ('default','midnight','forest','sand','rose')),
+  add column font text check (font in ('system','serif','mono','rounded'));
+grant update (muted, theme, font) on public.conversation_members to authenticated;
+
+drop function public.get_inbox();
+create function public.get_inbox()
+returns table(conversation_id uuid, is_group boolean, title text, my_status text, is_locked boolean, is_muted boolean,
+              last_message_at timestamptz, last_body text, last_media_type text, last_sender uuid, last_call_id uuid,
+              unread_count int, peer_id uuid, peer_username text, peer_full_name text, peer_avatar text,
+              member_count int, member_names text)
+language sql stable security definer set search_path = public as $$
+  select c.id, c.is_group, c.title, m.status, m.is_locked, m.muted, c.last_message_at,
+         lm.body, lm.media_type, lm.sender_id, lm.call_id,
+         (select count(*)::int from messages x where x.conversation_id = c.id and x.sender_id <> auth.uid()
+            and x.created_at > coalesce(r.last_read_at, '-infinity'::timestamptz)),
+         peer.id, peer.username, peer.full_name, peer.avatar_path,
+         (select count(*)::int from conversation_members cm where cm.conversation_id = c.id),
+         (select string_agg(pp.username, ', ' order by pp.username) from conversation_members cm
+            join profiles pp on pp.id = cm.user_id where cm.conversation_id = c.id and cm.user_id <> auth.uid())
+  from conversation_members m
+  join conversations c on c.id = m.conversation_id
+  left join conversation_reads r on r.conversation_id = c.id and r.user_id = auth.uid()
+  left join lateral (select body, media_type, sender_id, call_id from messages
+                      where conversation_id = c.id order by created_at desc limit 1) lm on true
+  left join lateral (select pr.id, pr.username, pr.full_name, pr.avatar_path from conversation_members o
+                       join profiles pr on pr.id = o.user_id
+                      where o.conversation_id = c.id and o.user_id <> auth.uid() and not c.is_group limit 1) peer on true
+  where m.user_id = auth.uid()
+    and (c.is_group or c.last_message_at is not null)
+  order by coalesce(c.last_message_at, c.created_at) desc;
+$$;
+revoke execute on function public.get_inbox() from public, anon;
+grant execute on function public.get_inbox() to authenticated;
