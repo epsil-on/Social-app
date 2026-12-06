@@ -4,6 +4,7 @@ import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy,
 import { setPinDialog } from './dm.js';
 import { openStories } from './feed.js';
 import { openCreateMenu, manageCloseFriends, startCreate } from './create.js';
+import { openAccountSheet, logoutCurrent } from './accounts.js';
 import { refreshBadges, applyMe } from './app.js';
 
 // ---------- grid ----------
@@ -80,6 +81,10 @@ export async function viewProfile(root, cleanups, username) {
   root.append(h('header', { class: 'profile-bar' },
     isMe ? h('a', { href: '#/search', class: 'icon-btn', 'aria-label': 'Search people' }, icon('search', 24))
          : h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/') }, icon('back', 26)),
+    h('span', { class: 'grow' }),
+    p ? (isMe
+      ? h('button', { class: 'profile-handle', 'aria-label': 'Switch account', onclick: openAccountSheet }, p.username, h('span', { class: 'brand-caret' }, icon('back', 14)))
+      : h('span', { class: 'profile-handle plain' }, p.username)) : null,
     h('span', { class: 'grow' }),
     isMe ? h('a', { href: '#/settings', class: 'icon-btn', 'aria-label': 'Settings' }, icon('settings', 24))
          : h('a', { href: '#/search', class: 'icon-btn', 'aria-label': 'Search people' }, icon('search', 24))));
@@ -492,7 +497,8 @@ export async function viewSettings(root) {
       h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('div', {}, 'Email'), h('div', { class: 'muted small' }, user?.email || ''))),
       link('Edit profile', () => go('#/edit')),
       link('Change password', changePassword),
-      link('Log out', async () => { await sb.auth.signOut(); }, true)),
+      link('Switch account', () => openAccountSheet()),
+      link('Log out of @' + me.username, () => logoutCurrent(), true)),
     h('h3', { class: 'section-title' }, 'Privacy'),
     h('div', { class: 'group' },
       toggle('Private account', 'Only approved followers see your posts, reels, stories and notes.', 'is_private'),

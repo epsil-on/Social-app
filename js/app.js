@@ -4,6 +4,7 @@ import { viewFeed, viewPost, viewReels, openFeedMenu } from './feed.js';
 import { viewNoteComposer } from './notes.js';
 import { viewCreateMedia, openCreateMenu } from './create.js';
 import { initCalls, stopCalls } from './calls.js';
+import { rememberCurrent } from './accounts.js';
 import { viewInbox, viewChat, unlockLocked } from './dm.js';
 import { viewProfile, viewEdit, viewSearch, viewNotifications, viewSettings, viewPeriod } from './profile.js';
 
@@ -204,6 +205,7 @@ async function onSession(session) {
   booted = session.user.id;
   try {
     state.me = await loadMe(session.user);
+    rememberCurrent();
     document.body.className = '';
     buildShell();
     startGlobalRealtime();
@@ -214,6 +216,7 @@ async function onSession(session) {
 }
 
 sb.auth.onAuthStateChange((event, session) => {
+  if (event === 'TOKEN_REFRESHED' && state.me) setTimeout(rememberCurrent, 0);
   if (event === 'PASSWORD_RECOVERY') {
     setTimeout(() => {
       const p = h('input', { class: 'input', type: 'password', minlength: 8, placeholder: 'New password (min 8 characters)' });

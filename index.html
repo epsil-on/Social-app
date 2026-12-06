@@ -649,6 +649,24 @@ body.in-dms .brand-caret{display:none}
 .pin-go:disabled{opacity:.35}
 @media (max-height:640px){.pin-key{width:62px;height:62px;font-size:24px}.pin-pad{grid-template-columns:repeat(3,62px);gap:10px 22px}}
 
+
+/* account switcher */
+.profile-handle{display:inline-flex;align-items:center;gap:4px;font-weight:700;font-size:17px;padding:6px 8px;max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.profile-handle.plain{font-weight:600}
+.acc-sheet{padding-left:12px;padding-right:12px}
+.acc-title{text-align:center;font-weight:700;font-size:16px;padding:4px 0 10px}
+.acc-list{display:flex;flex-direction:column;gap:2px}
+.acc-row{display:flex;align-items:center;gap:12px;padding:10px;border-radius:14px;text-align:left}
+.acc-row:hover{background:var(--bg2)}
+.acc-row.on{background:var(--bg2)}
+.acc-check{width:24px;height:24px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center}
+.acc-add{display:flex;align-items:center;gap:12px;padding:10px;border-radius:14px;margin-top:4px}
+.acc-add:hover{background:var(--bg2)}
+.acc-add-ic{width:48px;height:48px;border-radius:50%;border:1.5px dashed var(--line);display:flex;align-items:center;justify-content:center}
+.acc-note{padding:0 12px 6px}
+.acc-btn{margin-top:8px}
+.acc-screen{position:fixed;inset:0;z-index:105;background:var(--bg);overflow:auto}
+
 /* notifications */
 .notif{display:flex;align-items:center;gap:12px;padding:10px 0}
 .notif.unread p{font-weight:500}
