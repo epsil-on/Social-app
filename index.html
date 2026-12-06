@@ -195,6 +195,12 @@ button.mu-artist{color:inherit;padding:0}
 .mu-mini-text .muted{color:inherit;opacity:.7}
 .mu-mini .mu-play{background:var(--bg);color:var(--fg)}
 .mu-mini-bar{position:absolute;left:0;bottom:0;height:3px;width:calc(var(--p) * 100%);background:#1db954}
+.mu-dl-entry{width:100%;display:flex;align-items:center;gap:12px;padding:6px 2px;text-align:left;color:inherit}
+.mu-dl-entry .grow{display:flex;flex-direction:column;gap:2px}
+.mu-dl-ic{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--fg);color:var(--bg);flex:none}
+.mu-dl.saved{color:#1db954}
+.mu-gap{margin-top:18px}
+.mu-results .mu-row{margin-bottom:4px}
 .reels-fab{position:fixed;z-index:25;right:max(18px,calc((100vw - 520px) / 2 + 18px));bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 18px);width:48px;height:48px;border-radius:50%;display:grid;place-items:center;color:#111;background:#f2f2f2;box-shadow:0 4px 14px rgba(0,0,0,.12);transition:transform .35s cubic-bezier(.2,.8,.2,1),opacity .3s;animation:fabIn .35s cubic-bezier(.2,.8,.2,1)}
 .reels-fab .ic{margin-left:2px}
 .reels-fab:active{transform:scale(.92)}

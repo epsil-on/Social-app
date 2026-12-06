@@ -5,7 +5,7 @@ import { viewNoteComposer } from './notes.js';
 import { viewCreateMedia } from './create.js';
 import { initCalls, stopCalls } from './calls.js';
 import { viewCallLog } from './calllog.js';
-import { viewMusic, viewArtist } from './music.js';
+import { viewMusic, viewArtist, viewDownloads } from './music.js';
 import { rememberCurrent } from './accounts.js';
 import { viewCloset, viewClosetAll, viewStyleProfile, viewStylistChat } from './closet.js';
 
@@ -154,6 +154,7 @@ const routes = [
   [/^#\/reels$/, viewReels, 'inbox'],
   [/^#\/music$/, viewMusic, 'music'],
   [/^#\/music\/artist\/(\d+)$/, viewArtist, 'music'],
+  [/^#\/music\/downloads$/, viewDownloads, 'music'],
   [/^#\/saved$/, viewSaved, 'me'],
   [/^#\/calls$/, viewCallLog, 'inbox'],
   [/^#\/create\/note$/, viewNoteComposer, 'inbox'],
