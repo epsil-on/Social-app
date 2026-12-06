@@ -175,8 +175,8 @@ export function confirmDialog(text, okLabel = 'Confirm', danger = true) {
     const m = modal('Confirm', [
       h('p', { class: 'muted' }, text),
       h('div', { class: 'row end gap' },
-        h('button', { class: 'btn ghost', onclick: () => { m.close(); res(false); } }, 'Cancel'),
-        h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), onclick: () => { m.close(); res(true); } }, okLabel)),
+        h('button', { class: 'btn ghost', onclick: () => { res(false); m.close(); } }, 'Cancel'),
+        h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), onclick: () => { res(true); m.close(); } }, okLabel)),
     ], { onClose: () => res(false) });
   });
 }
