@@ -3,6 +3,7 @@ import { sb, state, h, icon, go, toast, fail, modal, confirmDialog, busy, timeAg
   avatar, mediaEl, signUrls, uploadFile, kindOf, createRecorder, searchUsers, userRow, longPress } from './core.js';
 import { loadNotes } from './notes.js';
 import { startCall, callLabel } from './calls.js';
+import { unseenMissedCount } from './calllog.js';
 import { refreshBadges } from './app.js';
 
 // ---------- locked chats PIN (full-screen keypad) ----------
@@ -135,6 +136,9 @@ export async function viewInbox(root, cleanups, locked = false) {
     window.addEventListener('scroll', onScroll, { passive: true, capture: true });
     cleanups.push(() => { window.removeEventListener('scroll', onScroll, { capture: true }); clearTimeout(idle); });
   }
+  const callsBadge = h('span', { class: 'badge-dot calls-badge', hidden: true });
+  const callsBtn = h('button', { class: 'icon-btn calls-btn', 'aria-label': 'Call log', title: 'Calls', onclick: () => go('#/calls') }, icon('phone', 23), callsBadge);
+  if (!locked) unseenMissedCount().then(n => { if (n) { callsBadge.textContent = n > 9 ? '9+' : String(n); callsBadge.hidden = false; callsBtn.setAttribute('aria-label', `Call log, ${n} missed`); } }).catch(() => {});
   const lockedCount = h('span');
   if (locked) {
     root.append(h('div', { class: 'locked-hero' },
@@ -150,6 +154,7 @@ export async function viewInbox(root, cleanups, locked = false) {
     const title = h('h2', { class: 'inbox-title' }, 'Messages');
     longPress(title, unlockLocked);
     root.append(h('div', { class: 'inbox-head' }, title, h('span', { class: 'grow' }),
+      callsBtn,
       h('button', { class: 'icon-btn', 'aria-label': 'New group', onclick: newGroup }, icon('users', 24)),
       h('button', { class: 'icon-btn', 'aria-label': 'New message', onclick: newMessage }, icon('edit', 24))));
   }

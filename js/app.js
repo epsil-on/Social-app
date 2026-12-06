@@ -4,6 +4,7 @@ import { viewFeed, viewPost, viewReels, viewSaved, openFeedMenu } from './feed.j
 import { viewNoteComposer } from './notes.js';
 import { viewCreateMedia } from './create.js';
 import { initCalls, stopCalls } from './calls.js';
+import { viewCallLog } from './calllog.js';
 import { rememberCurrent } from './accounts.js';
 import { viewCloset, viewClosetAll, viewStyleProfile, viewStylistChat } from './closet.js';
 
@@ -147,6 +148,7 @@ const routes = [
   [/^#\/feed\/(favorites|close|friends)$/, viewFeed, 'home'],
   [/^#\/reels$/, viewReels, 'reels'],
   [/^#\/saved$/, viewSaved, 'me'],
+  [/^#\/calls$/, viewCallLog, 'inbox'],
   [/^#\/create\/note$/, viewNoteComposer, 'inbox'],
   [/^#\/create(?:\/(post|story|reel))?$/, viewCreateMedia, 'create'],
   [/^#\/inbox$/, (r, c) => viewInbox(r, c, false), 'inbox'],
