@@ -1007,3 +1007,25 @@ create policy "add favorite" on public.favorites for insert to authenticated wit
 create policy "remove favorite" on public.favorites for delete to authenticated using (owner_id = auth.uid());
 -- feed_posts() gained scopes: 'favorites' (my favorites), 'close' (my close friends list),
 -- 'friends' (people I follow who follow me back). Full body: migration favorites_and_feed_scopes.
+
+-- =========================================================
+-- CLOSET (private wardrobe items)
+-- =========================================================
+create table public.closet_items (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  image_path text not null,
+  category text not null check (category in ('top','bottom','dress','outerwear','shoes','accessory','bag','sport')),
+  name text check (char_length(name) <= 60),
+  created_at timestamptz not null default now(),
+  constraint closet_own_file check (image_path like owner_id::text || '/%')
+);
+create index closet_owner_idx on public.closet_items (owner_id, created_at desc);
+alter table public.closet_items enable row level security;
+create policy "own closet read" on public.closet_items for select to authenticated using (owner_id = auth.uid());
+create policy "own closet add" on public.closet_items for insert to authenticated with check (owner_id = auth.uid());
+create policy "own closet edit" on public.closet_items for update to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+create policy "own closet delete" on public.closet_items for delete to authenticated using (owner_id = auth.uid());
+revoke update on public.closet_items from authenticated, anon;
+grant update (category, name) on public.closet_items to authenticated;
+create trigger closet_server_time before insert on public.closet_items for each row execute function public.force_server_times();
