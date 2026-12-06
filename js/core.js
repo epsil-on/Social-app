@@ -85,7 +85,7 @@ const P = {
   video: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3.5v11L16 14"/>',
   videoOff: '<path d="M16 16v1a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2m5 0h3a2 2 0 0 1 2 2v3.3l1 1L22 7v10"/><path d="M2 2l20 20"/>',
   micOff: '<path d="M9 9v3a3 3 0 0 0 5.1 2.1M15 9.3V5a3 3 0 0 0-5.9-.6"/><path d="M19 10v2a7 7 0 0 1-.7 3M5 10v2a7 7 0 0 0 11.7 5.2M12 19v3"/><path d="M2 2l20 20"/>',
-  playRound: '<path d="M8 5.2v13.6a1.2 1.2 0 0 0 1.85 1l10.4-6.8a1.2 1.2 0 0 0 0-2L9.85 4.2A1.2 1.2 0 0 0 8 5.2z" fill="currentColor" stroke="currentColor" stroke-width="1.4"/>',
+  playRound: '<path d="M8.5 6v12l9.5-6z" fill="currentColor" stroke="none"/>',
   chevDown: '<path d="m6 9 6 6 6-6"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
   bellOff: '<path d="M13.7 21a2 2 0 0 1-3.4 0M18.6 13A17.9 17.9 0 0 1 18 8M6.3 6.3A6 6 0 0 0 6 8c0 7-3 9-3 9h14M18 8a6 6 0 0 0-9.3-5"/><path d="M2 2l20 20"/>',
