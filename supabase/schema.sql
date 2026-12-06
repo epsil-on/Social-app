@@ -1247,3 +1247,40 @@ alter table public.music_saves enable row level security;
 create policy "own music saves read" on public.music_saves for select to authenticated using (user_id = auth.uid());
 create policy "music save as self" on public.music_saves for insert to authenticated with check (user_id = auth.uid());
 create policy "music unsave own" on public.music_saves for delete to authenticated using (user_id = auth.uid());
+
+-- Music people publish on Lumen
+create table public.music_tracks (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  title text not null check (char_length(btrim(title)) between 1 and 120),
+  artist_name text not null check (char_length(btrim(artist_name)) between 1 and 80),
+  genre text check (genre is null or char_length(genre) <= 30),
+  duration numeric not null default 0 check (duration >= 0 and duration < 7200),
+  audio_path text not null,
+  cover_path text,
+  allow_download boolean not null default true,
+  rights_confirmed boolean not null check (rights_confirmed),
+  created_at timestamptz not null default now(),
+  check (split_part(audio_path, '/', 1) = owner_id::text),
+  check (cover_path is null or split_part(cover_path, '/', 1) = owner_id::text)
+);
+create index music_tracks_created_idx on public.music_tracks (created_at desc);
+alter table public.music_tracks enable row level security;
+create policy "music tracks visible" on public.music_tracks for select to authenticated using (true);
+create policy "publish own music" on public.music_tracks for insert to authenticated with check (owner_id = auth.uid());
+create policy "edit own music" on public.music_tracks for update to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+create policy "delete own music" on public.music_tracks for delete to authenticated using (owner_id = auth.uid());
+
+create table public.music_reports (
+  id uuid primary key default gen_random_uuid(),
+  reporter_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  track_id uuid not null references public.music_tracks on delete cascade,
+  reason text not null check (reason in ('not_theirs','spam','hate','nudity','violence','other')),
+  details text check (char_length(details) <= 500),
+  created_at timestamptz not null default now(),
+  unique (reporter_id, track_id)
+);
+alter table public.music_reports enable row level security;
+create policy "own music reports read" on public.music_reports for select to authenticated using (reporter_id = auth.uid());
+create policy "report music as self" on public.music_reports for insert to authenticated
+  with check (reporter_id = auth.uid() and exists (select 1 from music_tracks t where t.id = track_id and t.owner_id <> auth.uid()));

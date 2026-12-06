@@ -1,5 +1,5 @@
 // Music: search bar and the most popular artists right now (live charts from Deezer's public catalog).
-import { sb, state, h, icon, go, toast, fail, confirmDialog, debounce, compact } from './core.js';
+import { sb, state, h, icon, go, toast, fail, confirmDialog, debounce, compact, busy, modal, sheet, uploadFile, mediaUrl, signUrls } from './core.js';
 
 // Deezer's public API has no CORS headers, so it is read through JSONP.
 function deezer(path, params = {}) {
@@ -130,6 +130,7 @@ async function loadSavedIds() {
 }
 const listSaved = () => tx('readonly', s => s.getAll()).then(a => (a || []).sort((x, y) => y.savedAt - x.savedAt));
 async function saveTrack(t) {
+  if (t.audioPath) { t.url = await mediaUrl(t.audioPath); if (t.coverPath) t.cover = await mediaUrl(t.coverPath); }
   const audio = await fetch(t.url).then(r => { if (!r.ok) throw new Error(); return r.blob(); });
   const cover = t.cover ? await fetch(t.cover).then(r => r.ok ? r.blob() : null).catch(() => null) : null;
   navigator.storage?.persist?.().catch(() => {});
@@ -148,7 +149,8 @@ function loadBookmarks() {
   return bookmarksLoaded;
 }
 const trackData = (t) => ({ id: t.id, title: t.title, creator: t.creator, duration: t.duration || 0, cover: typeof t.cover === 'string' ? t.cover : '',
-  url: t.url, license: t.license || null, licenseUrl: t.licenseUrl || null, source: t.source || null, preview: !!t.preview });
+  url: t.url, license: t.license || null, licenseUrl: t.licenseUrl || null, source: t.source || null, preview: !!t.preview,
+  ...(t.dbId ? { dbId: t.dbId, ownerId: t.ownerId, audioPath: t.audioPath, coverPath: t.coverPath || null, allowDownload: t.allowDownload } : {}) });
 async function toggleBookmark(t) {
   if (bookmarkIds.has(t.id)) {
     const { error } = await sb.from('music_saves').delete().eq('user_id', state.me.id).eq('track_id', t.id);
@@ -187,6 +189,7 @@ class Player {
   toggle() { this.audio.paused ? this.audio.play() : this.audio.pause(); }
   async play(t, row, btn) {
     if (this.current?.t.id === t.id && this.current.row === row) return this.toggle();
+    if (t.audioPath) t.url = await mediaUrl(t.audioPath);   // signed links expire after an hour
     if (t.id.startsWith('dz:')) {   // Deezer preview links expire, get a fresh one
       try { const fresh = await deezer('track/' + t.id.slice(3)); if (fresh.preview) t.url = fresh.preview; } catch {}
     }
@@ -204,13 +207,14 @@ class Player {
 function trackRow(t, player, { onDelete, onUnsave } = {}) {
   const playBtn = h('button', { class: 'mu-play', 'aria-label': 'Play' }, icon('play', 18));
   const coverSrc = t.coverBlob instanceof Blob ? URL.createObjectURL(t.coverBlob) : t.cover;
-  const badge = t.preview ? h('span', { class: 'mu-lic' }, 'PREVIEW')
+  const badge = t.dbId ? h('button', { class: 'mu-dl', 'aria-label': 'More options', title: 'More', onclick: () => lumenTrackMenu(t, row) }, icon('more', 19))
+    : t.preview ? h('span', { class: 'mu-lic' }, 'PREVIEW')
     : h('a', { class: 'mu-lic', href: t.licenseUrl, target: '_blank', rel: 'noopener', title: 'License: ' + (LICENSE_NAMES[t.license] || t.license) },
       t.license === 'cc0' || t.license === 'pdm' ? 'FREE' : t.license.toUpperCase());
   let action = null;
   if (onDelete) {
     action = h('button', { class: 'mu-dl', 'aria-label': 'Remove ' + t.title, title: 'Remove from downloads', onclick: () => onDelete(t, row) }, icon('trash', 19));
-  } else if (!t.preview) {
+  } else if (!t.preview && t.allowDownload !== false) {
     action = h('button', { class: 'mu-dl', title: 'Download to listen offline' });
     const paint = () => { const s = savedIds.has(t.id); action.classList.toggle('saved', s); action.replaceChildren(icon(s ? 'check' : 'download', 20)); action.setAttribute('aria-label', s ? 'Downloaded' : 'Download ' + t.title); };
     paint(); loadSavedIds().then(paint).catch(() => {});
@@ -245,8 +249,119 @@ function trackRow(t, player, { onDelete, onUnsave } = {}) {
       h('strong', {}, t.title),
       h('span', { class: 'muted small' }, t.creator + (t.duration ? ' · ' + mmss(t.duration) : ''))),
     badge, mark, action, playBtn);
+  if (t.coverPath && !(t.coverBlob instanceof Blob)) mediaUrl(t.coverPath).then(u => { if (u) { const im = row.querySelector('img'); im.style.visibility = ''; im.src = u; } });
   playBtn.onclick = () => player.play(t, row, playBtn);
   return row;
+}
+
+// ---------- music people publish on Lumen ----------
+const lumenTrack = (r) => ({ id: 'lu:' + r.id, dbId: r.id, ownerId: r.owner_id, title: r.title, creator: r.artist_name, duration: Number(r.duration) || 0,
+  cover: '', coverPath: r.cover_path, audioPath: r.audio_path, url: '', allowDownload: r.allow_download, source: 'Lumen', license: null });
+let reportedMusic = null;
+async function lumenTracks({ q = '', before = null, limit = 10 } = {}) {
+  reportedMusic = reportedMusic || sb.from('music_reports').select('track_id').eq('reporter_id', state.me.id).then(({ data }) => new Set((data || []).map(r => r.track_id)));
+  let query = sb.from('music_tracks').select('*').order('created_at', { ascending: false }).limit(limit);
+  if (before) query = query.lt('created_at', before);
+  if (q) { const w = q.replace(/[%,()]/g, ' ').trim(); query = query.or(`title.ilike.%${w}%,artist_name.ilike.%${w}%`); }
+  const [{ data, error }, hidden] = await Promise.all([query, reportedMusic]);
+  if (error) throw error;
+  await signUrls(data.flatMap(r => [r.cover_path].filter(Boolean)));
+  return { rows: data.filter(r => !hidden.has(r.id)), last: data.length ? data[data.length - 1].created_at : null, more: data.length === limit };
+}
+function lumenTrackMenu(t, row) {
+  const mine = t.ownerId === state.me.id;
+  sheet(t.title, mine ? [
+    { label: 'Delete song', danger: true, run: async () => {
+      if (!await confirmDialog(`Delete "${t.title}"? It will be removed from Lumen for everyone.`, 'Delete')) return;
+      const { error } = await sb.from('music_tracks').delete().eq('id', t.dbId);
+      if (error) return fail(error);
+      sb.storage.from('media').remove([t.audioPath, t.coverPath].filter(Boolean));
+      row.remove(); toast('Song deleted');
+    } },
+  ] : [
+    { label: 'Report', danger: true, run: () => reportMusic(t, row) },
+  ]);
+}
+function reportMusic(t, row) {
+  const reasons = [['not_theirs', 'They do not own this music'], ['spam', 'Spam'], ['hate', 'Hate speech'], ['nudity', 'Sexual content'], ['violence', 'Violence'], ['other', 'Something else']];
+  const m = modal('Why are you reporting this song?', h('div', { class: 'sheet' }, reasons.map(([k, label]) =>
+    h('button', { class: 'sheet-item', onclick: async () => {
+      m.close();
+      const { error } = await sb.from('music_reports').insert({ track_id: t.dbId, reason: k });
+      if (error && error.code !== '23505') return fail(error);
+      reportedMusic = null; row.remove();
+      toast('Thanks for reporting. This song is hidden for you.');
+    } }, label))));
+}
+
+// Publish your own music
+const MUSIC_GENRES = ['Pop', 'Hip hop', 'Rap', 'R&B', 'Rock', 'Electronic', 'Lo-fi', 'Jazz', 'Acoustic', 'Classical', 'Reggae', 'Afro', 'Rai', 'Chaabi', 'Gnawa', 'Arabic', 'Latin', 'Metal', 'Folk', 'Other'];
+export function viewUploadMusic(root) {
+  let audioFile = null, coverFile = null, duration = 0;
+  const audioName = h('span', { class: 'muted small' }, 'MP3, M4A, WAV or OGG · up to 50 MB');
+  const audioIn = h('input', { type: 'file', accept: 'audio/*', hidden: true });
+  const pickAudio = h('button', { class: 'up-pick', type: 'button', onclick: () => audioIn.click() }, h('span', { class: 'up-pick-ic' }, icon('music', 24)),
+    h('span', { class: 'grow' }, h('strong', {}, 'Choose your song'), audioName));
+  const coverImg = h('img', { alt: '', hidden: true });
+  const coverIn = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  const pickCover = h('button', { class: 'up-cover', type: 'button', 'aria-label': 'Add a cover picture', onclick: () => coverIn.click() }, coverImg, h('span', { class: 'up-cover-hint' }, icon('camera', 22), 'Cover'));
+  const title = h('input', { class: 'input', maxlength: 120, placeholder: 'Song title', required: true });
+  const artist = h('input', { class: 'input', maxlength: 80, placeholder: 'Artist name', value: state.me.full_name || state.me.username, required: true });
+  const genre = h('select', { class: 'input' }, h('option', { value: '' }, 'Genre (optional)'), ...MUSIC_GENRES.map(g => h('option', { value: g }, g)));
+  const allowDl = h('input', { type: 'checkbox', class: 'switch', checked: true });
+  const rights = h('input', { type: 'checkbox' });
+  const publish = h('button', { class: 'btn primary block', type: 'submit' }, 'Publish');
+  const form = h('form', { class: 'up-form' },
+    pickAudio, audioIn,
+    h('div', { class: 'up-row' }, pickCover, coverIn, h('div', { class: 'grow up-fields' }, title, artist)),
+    genre,
+    h('label', { class: 'rs-row' }, h('span', { class: 'grow' }, h('strong', {}, 'Let people download it'), h('div', { class: 'muted small' }, 'They can keep it in the app and play it offline')), allowDl),
+    h('label', { class: 'up-rights' }, rights, h('span', {}, 'This is my own music, or I have the rights to publish it. I understand that songs reported as someone else\'s work can be removed.')),
+    publish);
+  root.append(h('header', { class: 'page-head mu-head' },
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/music') }, icon('back', 26)),
+    h('strong', { class: 'grow center' }, 'Publish your music'), h('span', { style: 'width:40px' })), h('div', { class: 'music' }, form));
+
+  audioIn.onchange = () => {
+    let f = audioIn.files[0]; if (!f) return;
+    const t = (f.type || '').split(';')[0];
+    if (t === 'audio/x-wav' || t === 'audio/wave' || t === 'audio/vnd.wave') f = new File([f], f.name, { type: 'audio/wav' });
+    if (t === 'audio/mp3') f = new File([f], f.name, { type: 'audio/mpeg' });
+    if (!f.type.startsWith('audio/')) return toast('Choose an audio file', 'error');
+    if (f.size > 50 * 1024 * 1024) return toast('The song is larger than 50 MB', 'error');
+    audioFile = f;
+    const probe = new Audio(); probe.preload = 'metadata'; probe.src = URL.createObjectURL(f);
+    probe.onloadedmetadata = () => { duration = isFinite(probe.duration) ? Math.round(probe.duration) : 0; audioName.textContent = f.name + (duration ? ' · ' + mmss(duration) : ''); URL.revokeObjectURL(probe.src); };
+    probe.onerror = () => { audioName.textContent = f.name; };
+    audioName.textContent = f.name;
+    pickAudio.classList.add('on');
+    if (!title.value) title.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().slice(0, 120);
+  };
+  coverIn.onchange = () => {
+    const f = coverIn.files[0]; if (!f) return;
+    if (!f.type.startsWith('image/')) return toast('Choose a picture', 'error');
+    coverFile = f; coverImg.src = URL.createObjectURL(f); coverImg.hidden = false; pickCover.classList.add('on');
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!audioFile) return toast('Choose your song first', 'error');
+    if (!title.value.trim() || !artist.value.trim()) return toast('Add a title and an artist name', 'error');
+    if (!rights.checked) return toast('Confirm that you have the rights to publish this song', 'error');
+    busy(publish, true, 'Publishing...');
+    const uploaded = [];
+    try {
+      const audioPath = await uploadFile(audioFile); uploaded.push(audioPath);
+      const coverPath = coverFile ? await uploadFile(coverFile) : null; if (coverPath) uploaded.push(coverPath);
+      const { error } = await sb.from('music_tracks').insert({ title: title.value.trim(), artist_name: artist.value.trim(), genre: genre.value || null,
+        duration, audio_path: audioPath, cover_path: coverPath, allow_download: allowDl.checked, rights_confirmed: true });
+      if (error) throw error;
+      toast('Your song is live on Lumen');
+      go('#/music');
+    } catch (err) {
+      if (uploaded.length) sb.storage.from('media').remove(uploaded);
+      busy(publish, false); fail(err);
+    }
+  };
 }
 
 const deezerTrack = (t) => ({ id: 'dz:' + t.id, title: t.title_short || t.title, creator: t.artist?.name || '', duration: 30,
@@ -312,7 +427,26 @@ export async function viewMusic(root, cleanups) {
     h('h3', { class: 'mu-title' }, 'Free music'),
     h('p', { class: 'muted small mu-sub' }, 'Full songs artists released for free. Save them or download them to listen offline.'),
     chips, feed.list, feed.sentinel);
-  const home = h('div', {}, popular, h('hr', { class: 'mu-line' }), free);
+  const lumenList = h('div', { class: 'mu-tracks' }, h('div', { class: 'spinner' }));
+  const lumenMore = h('button', { class: 'btn ghost block mu-more', hidden: true }, 'Show more');
+  const lumenSec = h('section', { class: 'mu-lumen' },
+    h('h3', { class: 'mu-title' }, 'New on Lumen'),
+    h('p', { class: 'muted small mu-sub' }, 'Songs people published here.'), lumenList, lumenMore);
+  let lumenLast = null;
+  const loadLumen = async (first) => {
+    try {
+      const r = await lumenTracks({ before: first ? null : lumenLast });
+      lumenLast = r.last;
+      if (first) lumenList.replaceChildren();
+      lumenList.append(...r.rows.map(x => trackRow(lumenTrack(x), player)));
+      lumenMore.hidden = !r.more;
+      if (first && !r.rows.length) lumenList.replaceChildren(h('button', { class: 'mu-publish-cta', onclick: () => go('#/music/upload') },
+        h('span', { class: 'mu-dl-ic' }, icon('add', 22)), h('span', { class: 'grow' }, h('strong', {}, 'Publish your music'), h('span', { class: 'muted small' }, 'Be the first to share a song on Lumen'))));
+    } catch (e) { if (first) lumenList.replaceChildren(h('p', { class: 'muted small' }, 'Could not load songs.')); }
+  };
+  lumenMore.onclick = async () => { lumenMore.disabled = true; await loadLumen(false); lumenMore.disabled = false; };
+  loadLumen(true);
+  const home = h('div', {}, popular, h('hr', { class: 'mu-line' }), lumenSec, h('hr', { class: 'mu-line' }), free);
   root.append(h('div', { class: 'music' }, bar, h('hr', { class: 'mu-line' }), results, home), player.el);
 
   popularArtists().then(list => {
@@ -333,7 +467,11 @@ export async function viewMusic(root, cleanups) {
     const artistsBox = h('div', { class: 'mu-row' }, h('div', { class: 'spinner' }));
     const songsBox = h('div', { class: 'mu-tracks' }, h('div', { class: 'spinner' }));
     searchFeed = freeList(player, () => q, { perArtist: 50 });
+    const lumenBox = h('div', { class: 'mu-tracks' });
+    const lumenHead = h('h3', { class: 'mu-title', hidden: true }, 'On Lumen');
+    lumenTracks({ q, limit: 20 }).then(r => { if (my !== seq || !r.rows.length) return; lumenHead.hidden = false; lumenBox.replaceChildren(...r.rows.map(x => trackRow(lumenTrack(x), player))); }).catch(() => {});
     results.replaceChildren(
+      lumenHead, lumenBox,
       h('h3', { class: 'mu-title' }, 'Artists'), artistsBox,
       h('h3', { class: 'mu-title mu-gap' }, 'Songs'), songsBox,
       h('h3', { class: 'mu-title mu-gap' }, 'Free songs'), h('p', { class: 'muted small mu-sub' }, 'Full songs you can save or download'),
