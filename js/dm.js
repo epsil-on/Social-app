@@ -122,7 +122,19 @@ function convRow(c) {
 
 export async function viewInbox(root, cleanups, locked = false) {
   if (locked && !state.lockUnlocked) return unlockLocked();
-  if (!locked) root.append(h('button', { class: 'reels-fab', 'aria-label': 'Watch reels', title: 'Watch reels', onclick: () => go('#/reels') }, icon('playRound', 38)));
+  if (!locked) {
+    const fab = h('button', { class: 'reels-fab', 'aria-label': 'Watch reels', title: 'Watch reels', onclick: () => go('#/reels') }, icon('playRound', 30));
+    root.append(fab);
+    // Slide away to the right while the list scrolls, come back once scrolling stops
+    let idle = null;
+    const onScroll = () => {
+      fab.classList.add('away');
+      clearTimeout(idle);
+      idle = setTimeout(() => fab.classList.remove('away'), 350);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true, capture: true });
+    cleanups.push(() => { window.removeEventListener('scroll', onScroll, { capture: true }); clearTimeout(idle); });
+  }
   const lockedCount = h('span');
   if (locked) {
     root.append(h('div', { class: 'locked-hero' },
