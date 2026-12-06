@@ -247,6 +247,7 @@ function freeMusic(cleanups) {
     loading = true;
     const my = seq;
     const spin = h('div', { class: 'spinner' }); list.append(spin);
+    let again = false;
     try {
       const data = await openverse(genre, page);
       if (my !== seq) return;
@@ -261,13 +262,14 @@ function freeMusic(cleanups) {
       list.append(...items.map(row));
       page++;
       done = page > (data.page_count || 1) || !data.results?.length;
-      if (!items.length && !done) { loading = false; return more(); }
+      if (!items.length && !done) again = true;
       if (!list.children.length) list.append(h('p', { class: 'muted center pad' }, 'No free songs found here yet.'));
     } catch (e) {
       spin.remove();
       if (my === seq) list.append(h('p', { class: 'muted center pad' }, e.message));
       done = true;
     } finally { loading = false; }
+    if (again && my === seq) more();
   }
   function reset() { seq++; page = 1; done = false; loading = false; perArtist = new Map(); seenIds = new Set(); list.replaceChildren(); more(); }
 
