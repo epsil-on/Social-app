@@ -1359,3 +1359,13 @@ end $$;
 revoke execute on function public.pins_remove_from_boards from anon, public, authenticated;
 create trigger pins_remove_from_boards after delete on public.pins for each row execute function public.pins_remove_from_boards();
 create index board_pins_key_idx on public.board_pins (pin_key);
+
+-- Messages can carry a shared pin or song (a small snapshot), shown as a card in the chat
+alter table public.messages add column share jsonb
+  check (share is null or (pg_column_size(share) < 3000 and share->>'kind' in ('pin','track')));
+alter table public.messages drop constraint messages_has_content;
+alter table public.messages add constraint messages_has_content
+  check ((body <> '') or media_path is not null or shared_post_id is not null or call_id is not null or share is not null);
+grant insert (share) on public.messages to authenticated;
+grant select (share) on public.messages to authenticated;
+-- get_inbox now also returns last_share (the kind of the last shared item) for the preview line
