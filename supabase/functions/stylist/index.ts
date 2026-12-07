@@ -1,5 +1,5 @@
 // AI fashion advisor: looks at the user's closet photos once, then builds daily outfits
-// that fit their style profile. Requires the ANTHROPIC_API_KEY secret.
+// that fit their style profile. Needs the GEMINI_API_KEY secret (free) or ANTHROPIC_API_KEY.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const CORS = {
@@ -10,27 +10,92 @@ const CORS = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
-const MODEL = Deno.env.get('STYLIST_MODEL') || 'claude-haiku-5-5';
 const MAX_GENERATIONS_PER_DAY = 8;
 const DESCRIBE_PER_CALL = 12;
 const MAX_CHAT_PER_DAY = 60;
 
-async function claude(key: string, system: string, content: unknown[], maxTokens = 1500): Promise<string> {
+// ---------- AI provider: Google Gemini (free key) or Anthropic ----------
+// GEMINI_API_KEY (free from Google AI Studio) is used first; ANTHROPIC_API_KEY also works.
+type Part = { text: string } | { image: string };            // image = URL to fetch
+type Turn = { role: 'user' | 'assistant'; parts: Part[] };
+const GEMINI_MODELS = (Deno.env.get('GEMINI_MODEL') || 'gemini-flash-latest,gemini-2.5-flash,gemini-flash-lite-latest').split(',');
+const CLAUDE_MODEL = Deno.env.get('STYLIST_MODEL') || 'claude-haiku-5-5';
+
+function provider() {
+  const g = Deno.env.get('GEMINI_API_KEY'); if (g) return { kind: 'gemini' as const, key: g };
+  const a = Deno.env.get('ANTHROPIC_API_KEY'); if (a) return { kind: 'anthropic' as const, key: a };
+  return null;
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function imageData(url: string) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('image unavailable');
+  const mime = (r.headers.get('content-type') || 'image/jpeg').split(';')[0];
+  const buf = new Uint8Array(await r.arrayBuffer());
+  if (buf.length > 6 * 1024 * 1024) throw new Error('image too large');
+  let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return { mime: mime.startsWith('image/') ? mime : 'image/jpeg', data: btoa(bin) };
+}
+
+async function gemini(key: string, system: string, turns: Turn[], maxTokens: number, wantJson: boolean) {
+  const contents = await Promise.all(turns.map(async (t) => ({
+    role: t.role === 'assistant' ? 'model' : 'user',
+    parts: await Promise.all(t.parts.map(async (p) => 'text' in p ? { text: p.text }
+      : await imageData(p.image).then((d) => ({ inline_data: { mime_type: d.mime, data: d.data } })))),
+  })));
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: system }] }, contents,
+    // extra room: newer models spend part of the budget thinking before they answer
+    generationConfig: { maxOutputTokens: maxTokens + 4096, temperature: 0.8, ...(wantJson ? { responseMimeType: 'application/json' } : {}) },
+  });
+  let last = '';
+  for (const model of GEMINI_MODELS) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model.trim()}:generateContent`,
+        { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body });
+      if (r.ok) {
+        const data = await r.json();
+        const text = (data.candidates?.[0]?.content?.parts || []).map((p: { text?: string }) => p.text || '').join('');
+        if (text) return text;
+        last = 'empty answer'; break;
+      }
+      last = `${r.status}: ${(await r.text()).slice(0, 200)}`;
+      if (r.status === 401 || r.status === 403 || /API_KEY_INVALID/.test(last)) throw new Error('The stylist key is not valid. Check GEMINI_API_KEY in Supabase.');
+      if (r.status === 400) throw new Error(`AI request rejected (${last})`);
+      if (r.status === 404) break;                       // model not offered, try the next one
+      if (r.status === 429 || r.status >= 500) { await sleep(1500); continue; }
+      break;
+    }
+  }
+  throw new Error(last.startsWith('429') ? 'Your stylist is busy right now, try again in a minute' : `AI request failed (${last})`);
+}
+
+async function anthropic(key: string, system: string, turns: Turn[], maxTokens: number) {
+  const messages = turns.map((t) => ({ role: t.role, content: t.parts.map((p) => 'text' in p
+    ? { type: 'text', text: p.text } : { type: 'image', source: { type: 'url', url: p.image } }) }));
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, system, messages: [{ role: 'user', content }] }),
+      body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: maxTokens, system, messages }),
     });
     if (r.ok) {
       const data = await r.json();
       return (data.content || []).filter((c: { type: string }) => c.type === 'text').map((c: { text: string }) => c.text).join('');
     }
-    if (r.status === 429 || r.status >= 500) { await new Promise((res) => setTimeout(res, 1500)); continue; }
+    if (r.status === 429 || r.status >= 500) { await sleep(1500); continue; }
     throw new Error(`AI request failed (${r.status}): ${(await r.text()).slice(0, 200)}`);
   }
-  throw new Error('AI service is busy, try again in a moment');
+  throw new Error('Your stylist is busy right now, try again in a minute');
 }
+
+type AI = NonNullable<ReturnType<typeof provider>>;
+function ask(ai: AI, system: string, turns: Turn[], maxTokens = 1500, wantJson = true): Promise<string> {
+  return ai.kind === 'gemini' ? gemini(ai.key, system, turns, maxTokens, wantJson) : anthropic(ai.key, system, turns, maxTokens);
+}
+const once = (parts: Part[]): Turn[] => [{ role: 'user', parts }];
+
 function parseJson(text: string) {
   const start = text.indexOf('{'), end = text.lastIndexOf('}');
   if (start < 0 || end < start) throw new Error('AI returned no JSON');
@@ -61,8 +126,8 @@ Deno.serve(async (req) => {
     if (cached && !force) return json({ outfits: cached.outfits, cached: true, generations: cached.generations });
     if (cached && cached.generations >= MAX_GENERATIONS_PER_DAY) return json({ error: 'limit', message: 'You have reached today\'s limit of new ideas. Try again tomorrow.' }, 429);
 
-    const key = Deno.env.get('ANTHROPIC_API_KEY');
-    if (!key) return json({ error: 'not_configured', message: 'The AI stylist is not connected yet.' }, 503);
+    const ai = provider();
+    if (!ai) return json({ error: 'not_configured', message: 'The AI stylist is not connected yet.' }, 503);
 
     const [{ data: profile }, { data: priv }, { data: items, error: itemsErr }] = await Promise.all([
       admin.from('style_profiles').select('*').eq('user_id', user.id).maybeSingle(),
@@ -80,11 +145,11 @@ Deno.serve(async (req) => {
       const { data: signed } = await admin.storage.from('media').createSignedUrl(i.image_path, 600);
       if (!signed?.signedUrl) return;
       try {
-        const text = await claude(key,
+        const text = await ask(ai,
           'You describe single clothing items for a personal stylist. Reply with JSON only.',
-          [{ type: 'image', source: { type: 'url', url: signed.signedUrl } },
-           { type: 'text', text: `The owner labelled this item as "${i.category}"${i.name ? ` named "${i.name}"` : ''}. Return JSON: {"main_color": string, "colors": string[], "pattern": string, "material": string, "style": string[], "formality": "casual"|"smart casual"|"formal"|"sport", "season": string[], "description": string (max 15 words)}` }],
-          400);
+          once([{ image: signed.signedUrl },
+           { text: `The owner labelled this item as "${i.category}"${i.name ? ` named "${i.name}"` : ''}. Return JSON: {"main_color": string, "colors": string[], "pattern": string, "material": string, "style": string[], "formality": "casual"|"smart casual"|"formal"|"sport", "season": string[], "description": string (max 15 words)}` }]),
+          600);
         const desc = parseJson(text);
         await admin.from('closet_items').update({ ai_desc: desc }).eq('id', i.id).eq('owner_id', user.id);
         i.ai_desc = desc;
@@ -96,9 +161,9 @@ Deno.serve(async (req) => {
       const { data: signed } = await admin.storage.from('media').createSignedUrl(profile.photo_path, 600);
       if (signed?.signedUrl) {
         try {
-          const notes = await claude(key,
+          const notes = await ask(ai,
             'You are a personal stylist. Describe only what matters for choosing clothes colours and cuts. No judgments about attractiveness or weight. Max 60 words, plain text.',
-            [{ type: 'image', source: { type: 'url', url: signed.signedUrl } }, { type: 'text', text: 'Describe hair colour, skin undertone, contrast level and overall colouring for outfit advice.' }], 200);
+            once([{ image: signed.signedUrl }, { text: 'Describe hair colour, skin undertone, contrast level and overall colouring for outfit advice.' }]), 300, false);
           profile.ai_notes = notes.trim().slice(0, 600);
           await admin.from('style_profiles').update({ ai_notes: profile.ai_notes }).eq('user_id', user.id);
         } catch (_) { /* optional */ }
@@ -115,16 +180,16 @@ Deno.serve(async (req) => {
     };
     const dateLabel = new Date(day + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', month: 'long', day: 'numeric' });
     const avoid = force && cached ? `Avoid repeating these earlier combinations: ${JSON.stringify((cached.outfits || []).map((o: { item_ids: string[] }) => o.item_ids))}.` : '';
-    const text = await claude(key,
+    const text = await ask(ai,
       'You are a warm, practical personal fashion advisor. You only use clothes the person owns. Reply with JSON only.',
-      [{ type: 'text', text:
+      once([{ text:
 `Person: ${JSON.stringify(person)}
 Their closet: ${JSON.stringify(catalog)}
 Today is ${dateLabel}.
 Create up to 6 different outfits for today using only item ids from the closet.
 Rules: each outfit has either one "dress" or one "top" plus one "bottom"; add at most one "outerwear", one "shoes", and up to two of "accessory"/"bag" when they fit. Respect preferred styles, vibe and fit, flatter their colouring and body shape, use favourite colours and avoid the colours to avoid. Order from best to good. ${avoid}
-Return JSON: {"outfits":[{"title": string (max 4 words), "item_ids": string[], "why": string (max 25 words, friendly, second person)}]}` }],
-      1500);
+Return JSON: {"outfits":[{"title": string (max 4 words), "item_ids": string[], "why": string (max 25 words, friendly, second person)}]}` }]),
+      2000);
     const parsed = parseJson(text);
     const byId = new Map((items || []).map((i) => [i.id, i]));
     const outfits = (parsed.outfits || []).map((o: { title?: string; item_ids?: string[]; why?: string }) => {
@@ -148,8 +213,8 @@ Return JSON: {"outfits":[{"title": string (max 4 words), "item_ids": string[], "
 async function chat(userId: string, message: string, admin: ReturnType<typeof createClient>) {
   message = message.trim();
   if (!message || message.length > 1000) return json({ error: 'bad_message', message: 'Write a message up to 1000 characters.' }, 400);
-  const key = Deno.env.get('ANTHROPIC_API_KEY');
-  if (!key) return json({ error: 'not_configured', message: 'The AI stylist is not connected yet.' }, 503);
+  const ai = provider();
+  if (!ai) return json({ error: 'not_configured', message: 'The AI stylist is not connected yet.' }, 503);
   const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
   const { count } = await admin.from('stylist_messages').select('id', { count: 'exact', head: true })
     .eq('user_id', userId).eq('role', 'user').gte('created_at', since);
@@ -179,19 +244,20 @@ Their closet (only these clothes are theirs): ${JSON.stringify(catalog)}
 When you suggest something to wear from their closet, put the exact item ids in "item_ids". If they lack something, suggest what kind of piece would help, without brands or prices.
 Never judge their body, weight or looks. Do not give medical or diet advice. Stay on clothes, style, colours and occasions.
 Reply with JSON only: {"reply": string, "item_ids": string[]}`;
-  const msgs = [...(history || [])].reverse().map((m) => ({ role: m.role, content: m.body }));
-  msgs.push({ role: 'user', content: message });
+  // alternate user/assistant turns, starting with the user
+  const turns: Turn[] = [];
+  for (const m of [...(history || [])].reverse()) {
+    const role = m.role === 'assistant' ? 'assistant' : 'user';
+    if (!turns.length && role === 'assistant') continue;
+    if (turns.length && turns[turns.length - 1].role === role) turns[turns.length - 1].parts.push({ text: m.body });
+    else turns.push({ role, parts: [{ text: m.body }] });
+  }
+  if (turns.length && turns[turns.length - 1].role === 'user') turns[turns.length - 1].parts.push({ text: message });
+  else turns.push({ role: 'user', parts: [{ text: message }] });
 
   let reply = '', ids: string[] = [];
   try {
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: MODEL, max_tokens: 700, system, messages: msgs }),
-    });
-    if (!r.ok) throw new Error(`AI request failed (${r.status})`);
-    const data = await r.json();
-    const text = (data.content || []).filter((c: { type: string }) => c.type === 'text').map((c: { text: string }) => c.text).join('');
+    const text = await ask(ai, system, turns, 1000);
     try { const p = parseJson(text); reply = String(p.reply || '').trim(); ids = Array.isArray(p.item_ids) ? p.item_ids : []; }
     catch { reply = text.trim(); }
   } catch (e) {
