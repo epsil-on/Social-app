@@ -14,16 +14,30 @@ const pastel = (k) => PASTELS[[...k].reduce((n, c) => n + c.charCodeAt(0), 0) % 
 const LICENSES = { cc0: 'Public domain (CC0)', pdm: 'Public domain', by: 'CC BY', 'by-sa': 'CC BY-SA', 'by-nc': 'CC BY-NC', 'by-nd': 'CC BY-ND', 'by-nc-sa': 'CC BY-NC-SA', 'by-nc-nd': 'CC BY-NC-ND' };
 
 // ---------- sources ----------
-const ovPin = (t) => ({ key: 'ov:' + t.id, title: t.title || '', creator: t.creator || '', image: t.thumbnail, full: t.url,
+// Openverse's own thumbnail service often fails, so ask the hosting site for a smaller copy.
+function smartThumb(url, width, w = 640) {
+  if (!url) return '';
+  const wm = url.match(/^https:\/\/upload\.wikimedia\.org\/wikipedia\/commons\/([0-9a-f])\/([0-9a-f]{2})\/([^/]+)$/i);
+  if (wm) {
+    if (width && width <= w) return url;
+    const [, a, b, f] = wm;
+    if (/\.svg$/i.test(f)) return `https://upload.wikimedia.org/wikipedia/commons/thumb/${a}/${b}/${f}/${w}px-${f}.png`;
+    if (/\.tiff?$/i.test(f)) return `https://upload.wikimedia.org/wikipedia/commons/thumb/${a}/${b}/${f}/lossy-page1-${w}px-${f}.jpg`;
+    return `https://upload.wikimedia.org/wikipedia/commons/thumb/${a}/${b}/${f}/${w}px-${f}`;
+  }
+  if (/staticflickr\.com\//.test(url) && !/_o\.\w+$/.test(url)) return url.replace(/(_[a-z])?\.(jpe?g|png)$/i, '_z.$2');
+  return url;
+}
+const ovPin = (t) => ({ key: 'ov:' + t.id, title: t.title || '', creator: t.creator || '', image: smartThumb(t.url, t.width), full: t.url,
   w: t.width || 3, h: t.height || 4, license: t.license, licenseUrl: t.license_url, landing: t.foreign_landing_url, source: t.source });
 async function openverseImages(q, page) {
-  const qs = new URLSearchParams({ q, page: String(page), page_size: '20', mature: 'false', size: 'large' });
+  const qs = new URLSearchParams({ q, page: String(page), page_size: '20', mature: 'false', size: 'large', source: 'flickr,wikimedia', category: q === 'art' ? 'digitized_artwork,illustration,photograph' : 'photograph' });
   const r = await fetch('https://api.openverse.org/v1/images/?' + qs);
   if (r.status === 401 || r.status === 400) return { pins: [], done: true };
   if (r.status === 429) throw new Error('Too many requests right now. Try again in a minute');
   if (!r.ok) throw new Error('Could not load ideas');
   const d = await r.json();
-  return { pins: (d.results || []).filter(t => t.thumbnail && t.width && t.height).map(ovPin), done: page >= Math.min(d.page_count || 1, 12) };
+  return { pins: (d.results || []).filter(t => t.url && t.width && t.height).map(ovPin), done: page >= Math.min(d.page_count || 1, 12) };
 }
 const luPin = (p) => ({ key: 'lu:' + p.id, id: p.id, ownerId: p.owner_id, title: p.title || '', description: p.description || '', link: p.link,
   topic: p.topic, imagePath: p.image_path, w: p.width, h: p.height, color: p.color,
@@ -174,8 +188,8 @@ function masonry() {
 function pinCard(p) {
   const img = h('img', { alt: p.title || '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
   img.onload = () => img.classList.add('in');
-  img.onerror = () => card.remove();
-  pinSrc(p).then(u => { img.src = u || ''; });
+  img.onerror = () => { if (p.full && img.src !== p.full) img.src = p.full; else card.remove(); };
+  pinSrc(p).then(u => { img.src = u || p.full || ''; });
   const saveBtn = h('button', { class: 'pin-save' + (isSaved(p.key) ? ' on' : ''), onclick: (e) => { e.stopPropagation(); saveToBoard(p, () => saveBtn.classList.toggle('on', isSaved(p.key))); } }, isSaved(p.key) ? 'Saved' : 'Save');
   const paintSave = () => { saveBtn.classList.toggle('on', isSaved(p.key)); saveBtn.textContent = isSaved(p.key) ? 'Saved' : 'Save'; };
   const card = h('div', { class: 'pin' },
@@ -366,7 +380,7 @@ export async function viewPin(root, cleanups, key) {
   } else {
     try {
       const r = await fetch(`https://api.openverse.org/v1/images/${encodeURIComponent(key.slice(3))}/related/`).then(x => x.json());
-      add((r.results || []).filter(t => t.thumbnail && t.width && t.height).map(ovPin));
+      add((r.results || []).filter(t => t.url && t.width && t.height).map(ovPin));
       if (p.title) { const s = await openverseImages(p.title.split(/\s+/).slice(0, 3).join(' '), 1); add(s.pins); }
     } catch {}
   }
