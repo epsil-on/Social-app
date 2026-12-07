@@ -80,7 +80,7 @@ async function myBoards() {
 }
 async function createBoard(name, secret = false) {
   const { data, error } = await sb.from('boards').insert({ name: name.trim(), secret }).select('id,name,secret').single();
-  if (error) throw error.code === '23505' ? new Error('You already have a board with that name') : error;
+  if (error) throw error.code === '23505' ? new Error('You already have a collection with that name') : error;
   return data;
 }
 
@@ -90,16 +90,16 @@ async function saveToBoard(p, onChange) {
   let boards;
   try { boards = await myBoards(); } catch (e) { return fail(e); }
   const list = h('div', { class: 'pb-list' });
-  const name = h('input', { class: 'input grow', maxlength: 50, placeholder: 'New board name' });
+  const name = h('input', { class: 'input grow', maxlength: 50, placeholder: 'New collection name' });
   const secret = h('input', { type: 'checkbox' });
   const createBtn = h('button', { class: 'btn primary', type: 'submit' }, 'Create');
-  const form = h('form', { class: 'pb-create' }, h('div', { class: 'row gap' }, name, createBtn), h('label', { class: 'pb-secret muted small' }, secret, icon('lock', 14), 'Keep this board secret'));
+  const form = h('form', { class: 'pb-create' }, h('div', { class: 'row gap' }, name, createBtn), h('label', { class: 'pb-secret muted small' }, secret, icon('lock', 14), 'Keep this collection private'));
   const draw = () => list.replaceChildren(...(boards.length ? boards.map(b => {
     const on = savedKeys.get(p.key)?.has(b.id);
     return h('button', { class: 'pb-item' + (on ? ' on' : ''), onclick: () => toggle(b) },
       h('span', { class: 'pb-thumb' }, icon('bookmark', 18)), h('span', { class: 'grow' }, b.name, b.secret ? h('span', { class: 'muted' }, icon('lock', 12)) : null),
-      h('span', { class: 'pb-state' }, on ? 'Saved' : 'Save'));
-  }) : [h('p', { class: 'muted small center' }, 'Create your first board to save this pin.')]));
+      h('span', { class: 'pb-state' }, icon(on ? 'check' : 'add', 16)));
+  }) : [h('p', { class: 'muted small center' }, 'Create your first collection to keep this idea.')]));
   async function toggle(b) {
     const set = savedKeys.get(p.key) || new Set();
     if (set.has(b.id)) {
@@ -122,7 +122,7 @@ async function saveToBoard(p, onChange) {
     busy(createBtn, false);
   };
   draw();
-  modal('Save to board', [list, form]);
+  modal('Save to a collection', [list, form]);
 }
 
 function sharePin(p) {
@@ -149,9 +149,9 @@ async function shareLink(link, p) {
 
 function pinMenu(p, card, onRemoved) {
   const mine = p.ownerId === state.me.id;
-  const acts = [{ label: 'Save to board', run: () => saveToBoard(p) }, { label: 'Share', run: () => sharePin(p) }];
+  const acts = [{ label: 'Save to a collection', run: () => saveToBoard(p) }, { label: 'Share', run: () => sharePin(p) }];
   if (mine) acts.push({ label: 'Delete pin', danger: true, run: async () => {
-    if (!await confirmDialog('Delete this pin? It will be removed from every board.', 'Delete')) return;
+    if (!await confirmDialog('Delete this pin? It will be removed from every collection.', 'Delete')) return;
     const { error } = await sb.from('pins').delete().eq('id', p.id);
     if (error) return fail(error);
     sb.storage.from('media').remove([p.imagePath]);
@@ -180,7 +180,7 @@ function masonry() {
   const el = h('div', { class: 'pm-grid' }, ...cols);
   return {
     el,
-    add(p, card) { const i = heights[0] <= heights[1] ? 0 : 1; cols[i].append(card); heights[i] += p.h / p.w + 0.18; },
+    add(p, card) { const i = heights[0] <= heights[1] ? 0 : 1; cols[i].append(card); heights[i] += p.h / p.w + 0.06; },
     clear() { cols.forEach(c => c.replaceChildren()); heights[0] = heights[1] = 0; },
     count() { return cols[0].children.length + cols[1].children.length; },
   };
@@ -188,17 +188,21 @@ function masonry() {
 
 function pinCard(p) {
   const img = h('img', { alt: p.title || '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
-  img.onload = () => img.classList.add('in');
+  const media = h('button', { class: 'pin-img', style: `aspect-ratio:${p.w}/${p.h};--ph:${p.color || pastel(p.key)}`, 'aria-label': p.title || 'Open pin', onclick: () => go('#/pin/' + p.key) }, img,
+    p.title ? h('span', { class: 'pin-cap' }, p.title) : null);
+  img.onload = () => { img.classList.add('in'); media.classList.add('ready'); };
   img.onerror = () => { if (p.full && img.src !== p.full) img.src = p.full; else card.remove(); };
   pinSrc(p).then(u => { img.src = u || p.full || ''; });
-  const saveBtn = h('button', { class: 'pin-save' + (isSaved(p.key) ? ' on' : ''), onclick: (e) => { e.stopPropagation(); saveToBoard(p, () => saveBtn.classList.toggle('on', isSaved(p.key))); } }, isSaved(p.key) ? 'Saved' : 'Save');
-  const paintSave = () => { saveBtn.classList.toggle('on', isSaved(p.key)); saveBtn.textContent = isSaved(p.key) ? 'Saved' : 'Save'; };
-  const card = h('div', { class: 'pin' },
-    h('button', { class: 'pin-img', style: `aspect-ratio:${p.w}/${p.h};background:${p.color || pastel(p.key)}`, 'aria-label': p.title || 'Open pin', onclick: () => go('#/pin/' + p.key) }, img),
-    saveBtn,
-    h('div', { class: 'pin-meta' },
-      p.title ? h('span', { class: 'pin-title' }, p.title) : h('span', { class: 'pin-title muted' }, p.creator ? 'by ' + p.creator : ''),
-      h('button', { class: 'pin-more', 'aria-label': 'More options', onclick: () => pinMenu(p, card) }, icon('more', 18))));
+  const saveBtn = h('button', { class: 'pin-save', onclick: (e) => { e.stopPropagation(); saveToBoard(p, paintSave); } });
+  function paintSave() {
+    const on = isSaved(p.key);
+    saveBtn.classList.toggle('on', on);
+    saveBtn.replaceChildren(icon('bookmark', 17));
+    saveBtn.setAttribute('aria-label', on ? 'Saved. Change collections' : 'Save to a collection');
+  }
+  paintSave();
+  const card = h('div', { class: 'pin' }, media, saveBtn,
+    h('button', { class: 'pin-more', 'aria-label': 'More options', onclick: () => pinMenu(p, card) }, icon('more', 16)));
   loadSaved().then(paintSave).catch(() => {});
   card._paint = paintSave;
   return card;
@@ -253,7 +257,7 @@ function pinFeed({ query = '', topic = '', cleanups }) {
 // ---------- home ----------
 export async function viewPins(root, cleanups) {
   let tab = 'explore', topic = '', feed = null;
-  const input = h('input', { type: 'search', placeholder: 'Search ideas', 'aria-label': 'Search ideas', autocomplete: 'off', enterkeyhint: 'search' });
+  const input = h('input', { type: 'search', placeholder: 'Search inspiration', 'aria-label': 'Search inspiration', autocomplete: 'off', enterkeyhint: 'search' });
   const clearBtn = h('button', { class: 'mu-clear', 'aria-label': 'Clear search', hidden: true }, icon('x', 16));
   const bar = h('label', { class: 'mu-search pn-search' }, icon('search', 20), input, clearBtn);
   const tabs = h('div', { class: 'pn-tabs', role: 'tablist' });
@@ -262,7 +266,7 @@ export async function viewPins(root, cleanups) {
   const fab = h('button', { class: 'pn-fab', 'aria-label': 'Create a pin', title: 'Create a pin', onclick: () => go('#/pin/new') }, icon('add', 28));
   root.append(h('div', { class: 'pn' }, bar, tabs, chips, body), fab);
 
-  const drawTabs = () => tabs.replaceChildren(...[['explore', 'For you'], ['saved', 'Saved']].map(([k, label]) =>
+  const drawTabs = () => tabs.replaceChildren(...[['explore', 'Discover'], ['saved', 'Collections']].map(([k, label]) =>
     h('button', { class: 'pn-tab' + (tab === k ? ' on' : ''), role: 'tab', 'aria-selected': String(tab === k), onclick: () => { if (tab !== k) { tab = k; render(); } } }, label)));
   const drawChips = () => chips.replaceChildren(...TOPICS.map(([q, label]) =>
     h('button', { class: 'cat-chip' + (topic === q ? ' on' : ''), onclick: () => { if (topic !== q) { topic = q; drawChips(); render(); } } }, label)));
@@ -301,16 +305,16 @@ function boardsView() {
     const mineQ = await sb.from('pins').select('id', { count: 'exact', head: true }).eq('owner_id', state.me.id);
     await signUrls(boards.flatMap(b => (b.board_pins || []).map(x => x.pin.imagePath).filter(Boolean)));
     const newCard = h('button', { class: 'bd-card bd-new', onclick: async () => {
-      const name = h('input', { class: 'input', maxlength: 50, placeholder: 'Board name, like "Dream kitchen"' });
+      const name = h('input', { class: 'input', maxlength: 50, placeholder: 'Collection name, like "Dream kitchen"' });
       const secret = h('input', { type: 'checkbox' });
-      const ok = h('button', { class: 'btn primary block', type: 'submit' }, 'Create board');
-      const m = modal('New board', h('form', { class: 'stack', onsubmit: async (e) => {
+      const ok = h('button', { class: 'btn primary block', type: 'submit' }, 'Create collection');
+      const m = modal('New collection', h('form', { class: 'stack', onsubmit: async (e) => {
         e.preventDefault(); if (!name.value.trim()) return;
         busy(ok, true);
         try { const b = await createBoard(name.value, secret.checked); m.close(); go('#/board/' + b.id); } catch (err) { busy(ok, false); fail(err); }
-      } }, name, h('label', { class: 'pb-secret muted small' }, secret, icon('lock', 14), 'Keep this board secret'), ok));
+      } }, name, h('label', { class: 'pb-secret muted small' }, secret, icon('lock', 14), 'Keep this collection private'), ok));
       setTimeout(() => name.focus(), 50);
-    } }, h('span', { class: 'bd-collage bd-plus' }, icon('add', 34)), h('strong', {}, 'New board'), h('span', { class: 'muted small' }, 'Group your ideas'));
+    } }, h('span', { class: 'bd-collage bd-plus' }, icon('add', 34)), h('strong', {}, 'New collection'), h('span', { class: 'muted small' }, 'Group your ideas'));
     const yourPins = h('button', { class: 'bd-card', onclick: () => go('#/board/mine') },
       h('span', { class: 'bd-collage bd-plus' }, icon('image', 30)), h('strong', {}, 'Your pins'), h('span', { class: 'muted small' }, `${mineQ.count || 0} pin${mineQ.count === 1 ? '' : 's'}`));
     const cards = await Promise.all(boards.map(async (b, i) => {
@@ -350,7 +354,7 @@ export async function viewPin(root, cleanups, key) {
   img.onload = () => img.classList.add('in');
   pinSrc(p).then(u => { img.src = p.full || u; img.onerror = () => { if (img.src !== u) img.src = u; }; });
   const saveBtn = h('button', { class: 'pd-save' });
-  const paint = () => { const on = isSaved(p.key); saveBtn.classList.toggle('on', on); saveBtn.textContent = on ? 'Saved' : 'Save'; };
+  const paint = () => { const on = isSaved(p.key); saveBtn.classList.toggle('on', on); saveBtn.replaceChildren(icon(on ? 'check' : 'bookmark', 17), on ? 'Saved' : 'Save'); };
   saveBtn.onclick = () => saveToBoard(p, paint);
   paint();
   const credit = p.id
@@ -425,7 +429,7 @@ export async function viewBoard(root, cleanups, id) {
     sb.from('board_pins').select('pin_key,pin,created_at').eq('board_id', id).order('created_at', { ascending: false }).limit(1000),
   ]);
   if (error || e2) { status.replaceChildren(); return fail(error || e2); }
-  if (!b) { status.replaceChildren(h('p', { class: 'muted center pad' }, 'This board is not available.')); return; }
+  if (!b) { status.replaceChildren(h('p', { class: 'muted center pad' }, 'This collection is not available.')); return; }
   const mine = b.owner_id === state.me.id;
   await signUrls(items.map(x => x.pin.imagePath).filter(Boolean));
   const countEl = h('span', { class: 'muted small' });
@@ -434,14 +438,14 @@ export async function viewBoard(root, cleanups, id) {
     h('h1', {}, b.name, b.secret ? h('span', { class: 'bd-lock' }, icon('lock', 18)) : null),
     b.description ? h('p', { class: 'muted' }, b.description) : null,
     h('div', { class: 'row gap-s bd-sub' }, mine ? null : h('a', { href: '#/u/' + b.profiles?.username, class: 'small strong' }, '@' + b.profiles?.username), countEl,
-      mine ? h('button', { class: 'icon-btn', 'aria-label': 'Board settings', onclick: () => editBoard(b) }, icon('more', 20)) : null)].filter(Boolean));
+      mine ? h('button', { class: 'icon-btn', 'aria-label': 'Collection settings', onclick: () => editBoard(b) }, icon('more', 20)) : null)].filter(Boolean));
   items.forEach(x => {
     const p = { ...x.pin, key: x.pin_key };
     const card = pinCard(p);
     if (mine) {   // in your own board, the more menu removes it from this board
       card.querySelector('.pin-more').onclick = () => sheet(p.title || 'Pin', [
         { label: 'Open', run: () => go('#/pin/' + p.key) },
-        { label: 'Remove from this board', danger: true, run: async () => {
+        { label: 'Remove from this collection', danger: true, run: async () => {
           const { error: er } = await sb.from('board_pins').delete().eq('board_id', b.id).eq('pin_key', p.key);
           if (er) return fail(er);
           savedKeys.get(p.key)?.delete(b.id); card.remove(); setCount();
@@ -451,27 +455,27 @@ export async function viewBoard(root, cleanups, id) {
   });
   setCount();
   status.replaceChildren(...(grid.count() ? [] : [h('div', { class: 'pick-empty' }, icon('bookmark', 38), h('strong', {}, 'No pins yet'),
-    h('p', { class: 'muted small' }, 'Tap Save on any pin to add it here.'))]));
+    h('p', { class: 'muted small' }, 'Tap the bookmark on any idea to keep it here.'))]));
 
   function editBoard(b) {
     const name = h('input', { class: 'input', maxlength: 50, value: b.name });
     const desc = h('textarea', { rows: 2, maxlength: 300, placeholder: 'Description (optional)' }); desc.value = b.description || '';
     const secret = h('input', { type: 'checkbox', class: 'switch' }); secret.checked = b.secret;
     const save = h('button', { class: 'btn primary block', type: 'submit' }, 'Save');
-    const del = h('button', { class: 'btn danger block', type: 'button' }, 'Delete board');
-    const m = modal('Edit board', h('form', { class: 'stack', onsubmit: async (e) => {
+    const del = h('button', { class: 'btn danger block', type: 'button' }, 'Delete collection');
+    const m = modal('Edit collection', h('form', { class: 'stack', onsubmit: async (e) => {
       e.preventDefault(); busy(save, true);
       const { error: er } = await sb.from('boards').update({ name: name.value.trim(), description: desc.value.trim() || null, secret: secret.checked }).eq('id', b.id);
       busy(save, false);
-      if (er) return fail(er.code === '23505' ? new Error('You already have a board with that name') : er);
+      if (er) return fail(er.code === '23505' ? new Error('You already have a collection with that name') : er);
       m.close(); location.reload();
-    } }, name, desc, h('label', { class: 'rs-row' }, h('span', { class: 'grow' }, h('strong', {}, 'Secret board'), h('div', { class: 'muted small' }, 'Only you can see it')), secret), save, del));
+    } }, name, desc, h('label', { class: 'rs-row' }, h('span', { class: 'grow' }, h('strong', {}, 'Private collection'), h('div', { class: 'muted small' }, 'Only you can see it')), secret), save, del));
     del.onclick = async () => {
       m.close();
-      if (!await confirmDialog(`Delete "${b.name}"? The pins stay on Lumen, only this board goes.`, 'Delete')) return;
+      if (!await confirmDialog(`Delete "${b.name}"? The ideas stay on Lumen, only this collection goes.`, 'Delete')) return;
       const { error: er } = await sb.from('boards').delete().eq('id', b.id);
       if (er) return fail(er);
-      savedLoad = null; toast('Board deleted'); go('#/');
+      savedLoad = null; toast('Collection deleted'); go('#/');
     };
   }
 }
@@ -491,8 +495,8 @@ export function viewNewPin(root) {
   const drawTopics = () => topics.replaceChildren(...TOPICS.slice(1).map(([q, label]) =>
     h('button', { type: 'button', class: 'cat-chip' + (topic === q ? ' on' : ''), onclick: () => { topic = topic === q ? '' : q; drawTopics(); } }, label)));
   drawTopics();
-  const board = h('select', { class: 'input' }, h('option', { value: '' }, 'Save to a board (optional)'));
-  myBoards().then(bs => bs.forEach(b => board.append(h('option', { value: b.id }, b.name + (b.secret ? ' (secret)' : ''))))).catch(() => {});
+  const board = h('select', { class: 'input' }, h('option', { value: '' }, 'Add to a collection (optional)'));
+  myBoards().then(bs => bs.forEach(b => board.append(h('option', { value: b.id }, b.name + (b.secret ? ' (private)' : ''))))).catch(() => {});
   const publish = h('button', { class: 'btn primary block', type: 'submit' }, 'Publish');
   const form = h('form', { class: 'np' }, pick, fileIn, title, desc, link, h('div', { class: 'np-label muted small' }, 'Topic'), topics, board, publish);
   root.append(h('header', { class: 'page-head mu-head' },
