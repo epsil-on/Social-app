@@ -30,9 +30,9 @@ function smartThumb(url, width, w = 640) {
 }
 const ovPin = (t) => ({ key: 'ov:' + t.id, title: t.title || '', creator: t.creator || '', image: smartThumb(t.url, t.width), full: t.url,
   w: t.width || 3, h: t.height || 4, license: t.license, licenseUrl: t.license_url, landing: t.foreign_landing_url, source: t.source });
-async function openverseImages(q, page) {
+async function openverseImages(q, page, pageSize = 20) {
   // Stock photo sites: posed, published-for-reuse photos with the Pinterest look
-  const qs = new URLSearchParams({ q, page: String(page), page_size: '20', mature: 'false', size: 'medium,large', source: 'stocksnap,rawpixel' });
+  const qs = new URLSearchParams({ q, page: String(page), page_size: String(pageSize), mature: 'false', size: 'medium,large', source: 'stocksnap,rawpixel' });
   const r = await fetch('https://api.openverse.org/v1/images/?' + qs);
   if (r.status === 401 || r.status === 400) return { pins: [], done: true };
   if (r.status === 429) throw new Error('Too many requests right now. Try again in a minute');
@@ -213,17 +213,22 @@ function pinFeed({ query = '', topic = '', cleanups }) {
   async function more() {
     if (loading || stopped || (ovDone && luDone)) return;
     loading = true; status.replaceChildren(h('div', { class: 'spinner' }));
-    const q = query || topic || FOR_YOU[termIdx % FOR_YOU.length];
+    const forYou = !query && !topic;
+    // For you: three themes per batch, woven together, so the feed never feels like one topic
+    const ideasLoad = forYou
+      ? Promise.allSettled([0, 1, 2].map(k => openverseImages(FOR_YOU[(termIdx + k) % FOR_YOU.length], Math.floor((termIdx + k) / FOR_YOU.length) + 1, 8)))
+          .then(rs => { const lists = rs.filter(r => r.status === 'fulfilled').map(r => r.value.pins); const out = [];
+            for (let i = 0; i < 8; i++) lists.forEach(l => l[i] && out.push(l[i])); return { pins: out, done: false }; })
+      : openverseImages(query || topic, ovPage);
     const [ov, lu] = await Promise.allSettled([
-      ovDone ? Promise.resolve({ pins: [], done: true }) : openverseImages(q, ovPage),
+      ovDone ? Promise.resolve({ pins: [], done: true }) : ideasLoad,
       luDone ? Promise.resolve({ pins: [], done: true }) : lumenPins({ before: luBefore, q: query, topic: query ? '' : topic, limit: 8 }),
     ]);
     if (stopped) return;
     const a = ov.status === 'fulfilled' ? ov.value : { pins: [], done: true };
     const b = lu.status === 'fulfilled' ? lu.value : { pins: [], done: true, last: luBefore };
-    if (!query && !topic) {   // For you: move to a new idea every page so the feed stays varied
-      termIdx++; ovPage = Math.floor(termIdx / FOR_YOU.length) + 1; ovDone = ovPage > 12;
-    } else { ovPage++; ovDone = a.done; }
+    if (forYou) { termIdx += 3; ovDone = Math.floor(termIdx / FOR_YOU.length) + 1 > 30; }
+    else { ovPage++; ovDone = a.done; }
     luBefore = b.last || luBefore; luDone = b.done;
     // Lumen pins first, then mixed in between the ideas
     const out = []; const ideas = a.pins.slice();
