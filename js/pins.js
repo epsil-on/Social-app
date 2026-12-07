@@ -359,7 +359,7 @@ export async function viewPin(root, cleanups, key) {
         h('strong', {}, p.creator || 'Unknown photographer'),
         h('span', { class: 'muted small' }, (LICENSES[p.license] || 'Creative Commons') + ' · from ' + (p.source || 'the web'))));
   const like = h('div', {});
-  body.replaceChildren(
+  body.replaceChildren(...[
     h('div', { class: 'pd-media', style: `aspect-ratio:${p.w}/${p.h};background:${p.color || pastel(p.key)}` }, img,
       h('button', { class: 'pd-back', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/') }, icon('back', 24))),
     h('div', { class: 'pd-actions' },
@@ -373,7 +373,7 @@ export async function viewPin(root, cleanups, key) {
     p.description ? h('p', { class: 'pd-desc' }, p.description) : null,
     credit,
     !p.id && p.licenseUrl ? h('a', { class: 'muted small pd-lic', href: p.licenseUrl, target: '_blank', rel: 'noopener' }, 'View license') : null,
-    h('h3', { class: 'pd-more' }, 'More like this'), like);
+    h('h3', { class: 'pd-more' }, 'More like this'), like].filter(Boolean));
 
   // More like this: related pictures, plus Lumen pins on the same topic
   const grid = masonry(); like.append(grid.el);
@@ -430,11 +430,11 @@ export async function viewBoard(root, cleanups, id) {
   await signUrls(items.map(x => x.pin.imagePath).filter(Boolean));
   const countEl = h('span', { class: 'muted small' });
   const setCount = () => { const n = grid.count(); countEl.textContent = `${n} pin${n === 1 ? '' : 's'}`; };
-  head.replaceChildren(
+  head.replaceChildren(...[
     h('h1', {}, b.name, b.secret ? h('span', { class: 'bd-lock' }, icon('lock', 18)) : null),
     b.description ? h('p', { class: 'muted' }, b.description) : null,
     h('div', { class: 'row gap-s bd-sub' }, mine ? null : h('a', { href: '#/u/' + b.profiles?.username, class: 'small strong' }, '@' + b.profiles?.username), countEl,
-      mine ? h('button', { class: 'icon-btn', 'aria-label': 'Board settings', onclick: () => editBoard(b) }, icon('more', 20)) : null));
+      mine ? h('button', { class: 'icon-btn', 'aria-label': 'Board settings', onclick: () => editBoard(b) }, icon('more', 20)) : null)].filter(Boolean));
   items.forEach(x => {
     const p = { ...x.pin, key: x.pin_key };
     const card = pinCard(p);
@@ -450,8 +450,8 @@ export async function viewBoard(root, cleanups, id) {
     grid.add(p, card);
   });
   setCount();
-  status.replaceChildren(grid.count() ? '' : h('div', { class: 'pick-empty' }, icon('bookmark', 38), h('strong', {}, 'No pins yet'),
-    h('p', { class: 'muted small' }, 'Tap Save on any pin to add it here.')));
+  status.replaceChildren(...(grid.count() ? [] : [h('div', { class: 'pick-empty' }, icon('bookmark', 38), h('strong', {}, 'No pins yet'),
+    h('p', { class: 'muted small' }, 'Tap Save on any pin to add it here.'))]));
 
   function editBoard(b) {
     const name = h('input', { class: 'input', maxlength: 50, value: b.name });
