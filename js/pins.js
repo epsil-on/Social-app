@@ -235,16 +235,36 @@ function pinFeed({ query = '', topic = '', cleanups }) {
   const sentinel = h('div', { class: 'mu-sentinel' });
   const status = h('div');
   let ovPage = 1, ovDone = false, luBefore = null, luDone = false, loading = false, paused = false, empties = 0, stopped = false;
-  const start = Math.floor(Math.random() * FOR_YOU.length);
+  // For you: three themes "in hand"; each batch deals a few photos from each, and a theme is
+  // fetched again only when its photos run out, so the feed stays mixed with few requests.
+  let nextTheme = Math.floor(Math.random() * FOR_YOU.length), round = 1;
+  const pools = [];
+  async function refillPools() {
+    const jobs = [];
+    while (pools.length < 3) {
+      const term = FOR_YOU[nextTheme % FOR_YOU.length]; const page = round;
+      nextTheme++; if (nextTheme % FOR_YOU.length === 0) round++;
+      const pool = { pins: [], done: false };
+      pools.push(pool);
+      jobs.push(openverseImages(term, page, 20).then(r => { pool.pins = r.pins; if (!r.pins.length) pool.done = true; }));
+    }
+    await Promise.all(jobs);
+  }
+  async function forYouBatch() {
+    for (let i = pools.length - 1; i >= 0; i--) if (!pools[i].pins.length) pools.splice(i, 1);
+    if (round > 12) return { pins: [], done: true };
+    await refillPools();
+    const out = [];
+    for (let k = 0; k < 4; k++) pools.forEach(pl => { const p = pl.pins.shift(); if (p) out.push(p); });
+    return { pins: out, done: false };
+  }
   const seen = new Set();
-  // For you: one search that asks for three themes at once (Openverse understands "a | b | c")
-  const forYouQuery = (page) => { const i = (start + (page - 1) * 3) % FOR_YOU.length; return [0, 1, 2].map(k => { const t = FOR_YOU[(i + k) % FOR_YOU.length]; return t.includes(' ') ? '"' + t + '"' : t; }).join(' | '); };
   async function more() {
     if (loading || stopped || paused || (ovDone && luDone)) return;
     loading = true; status.replaceChildren(h('div', { class: 'spinner' }));
     const forYou = !query && !topic;
     const [ov, lu] = await Promise.allSettled([
-      ovDone ? Promise.resolve({ pins: [], done: true }) : openverseImages(forYou ? forYouQuery(ovPage) : (query || topic), forYou ? 1 + Math.floor((ovPage - 1) / Math.ceil(FOR_YOU.length / 3)) : ovPage),
+      ovDone ? Promise.resolve({ pins: [], done: true }) : forYou ? forYouBatch() : openverseImages(query || topic, ovPage),
       luDone ? Promise.resolve({ pins: [], done: true }) : lumenPins({ before: luBefore, q: query, topic: query ? '' : topic, limit: 8 }),
     ]);
     if (stopped) return;
@@ -253,7 +273,7 @@ function pinFeed({ query = '', topic = '', cleanups }) {
     const b = lu.status === 'fulfilled' ? lu.value : { pins: [], done: true, last: luBefore };
     luBefore = b.last || luBefore; luDone = b.done;
     let ideas = [];
-    if (ov.status === 'fulfilled') { ideas = ov.value.pins; ovPage++; ovDone = forYou ? ovPage > 60 : ov.value.done; }
+    if (ov.status === 'fulfilled') { ideas = ov.value.pins; ovPage++; ovDone = ov.value.done; }
     const out = [];
     for (const p of b.pins) { out.push(p); out.push(...ideas.splice(0, 3)); }
     out.push(...ideas);
