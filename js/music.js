@@ -1,5 +1,8 @@
 // Music: search bar and the most popular artists right now (live charts from Deezer's public catalog).
 import { sb, state, h, icon, go, toast, fail, confirmDialog, debounce, compact, busy, modal, sheet, uploadFile, mediaUrl, signUrls } from './core.js';
+import { player as gp } from './player.js';
+import { sendToChats } from './feed.js';
+import { openStoryWith } from './create.js';
 
 // Deezer's public API has no CORS headers, so it is read through JSONP.
 function deezer(path, params = {}) {
@@ -162,55 +165,96 @@ async function toggleBookmark(t) {
   bookmarkIds.add(t.id); return true;
 }
 
-// ---------- one player for the music pages ----------
-class Player {
-  constructor(cleanups) {
-    this.audio = new Audio(); this.audio.preload = 'none';
-    this.current = null; this.objUrl = null;
-    this.title = h('strong'); this.artist = h('span', { class: 'muted small' });
-    this.btn = h('button', { class: 'mu-play', 'aria-label': 'Pause', onclick: () => this.toggle() }, icon('pause', 18));
-    this.el = h('div', { class: 'mu-mini', hidden: true }, h('div', { class: 'mu-mini-text' }, this.title, this.artist), this.btn, h('i', { class: 'mu-mini-bar' }));
-    const a = this.audio;
-    a.addEventListener('play', () => this.sync()); a.addEventListener('pause', () => this.sync());
-    a.addEventListener('timeupdate', () => {
-      if (!this.current || !a.duration) return;
-      const p = (a.currentTime / a.duration).toFixed(3);
-      this.current.row.style.setProperty('--p', p); this.el.style.setProperty('--p', p);
-    });
-    a.addEventListener('ended', () => {
-      const next = this.current?.row.nextElementSibling?.querySelector('.mu-play');
-      if (next) next.click(); else this.sync();
-    });
-    a.addEventListener('error', () => { if (this.current) toast('Could not play this song', 'error'); });
-    cleanups.push(() => { a.pause(); a.src = ''; if (this.objUrl) URL.revokeObjectURL(this.objUrl); });
+// ---------- playing: the app-wide player, with the list a song sits in as its queue ----------
+const P = {
+  play(t, row) {
+    const list = row?.parentElement ? [...row.parentElement.children].map(r => r._track).filter(Boolean) : [t];
+    gp.play(t, list);
+  },
+};
+function syncRows() {
+  const id = gp.current?.id, playing = gp.playing;
+  document.querySelectorAll('.mu-track[data-tid]').forEach(r => {
+    const on = r.dataset.tid === id;
+    r.classList.toggle('playing', on);
+    const b = r.querySelector('.mu-play');
+    if (b) { b.replaceChildren(icon(on && playing ? 'pause' : 'play', 18)); b.setAttribute('aria-label', on && playing ? 'Pause' : 'Play'); }
+    if (!on) r.style.removeProperty('--p');
+  });
+}
+window.addEventListener('lumen-player', syncRows);
+window.addEventListener('lumen-player-time', (e) => {
+  document.querySelectorAll('.mu-track[data-tid]').forEach(r => { if (r.dataset.tid === e.detail.id) r.style.setProperty('--p', e.detail.p.toFixed(3)); });
+});
+
+// ---------- sharing a song ----------
+const shareData = (t) => ({ kind: 'track', ...trackData(t) });
+async function songStoryImage(t) {
+  const c = document.createElement('canvas'); c.width = 1080; c.height = 1920;
+  const g = c.getContext('2d');
+  const bg = g.createLinearGradient(0, 0, 1080, 1920); bg.addColorStop(0, '#1d1b2f'); bg.addColorStop(1, '#3a2d5c');
+  g.fillStyle = bg; g.fillRect(0, 0, 1080, 1920);
+  const src = t.coverBlob instanceof Blob ? URL.createObjectURL(t.coverBlob) : t.coverPath ? await mediaUrl(t.coverPath) : t.cover;
+  let drew = false;
+  if (src) {
+    try {
+      const blob = await fetch(src).then(r => { if (!r.ok) throw 0; return r.blob(); });
+      const bmp = await createImageBitmap(blob);
+      g.save(); g.filter = 'blur(60px) brightness(.55)'; g.drawImage(bmp, -200, -200, 1480, 2320); g.restore();
+      g.save(); g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 60; g.beginPath(); g.roundRect(190, 480, 700, 700, 48); g.clip(); g.drawImage(bmp, 190, 480, 700, 700); g.restore();
+      drew = true;
+    } catch {}
   }
-  setIcon(b, playing) { b.replaceChildren(icon(playing ? 'pause' : 'play', 18)); b.setAttribute('aria-label', playing ? 'Pause' : 'Play'); }
-  sync() { const p = !this.audio.paused; if (this.current) this.setIcon(this.current.btn, p); this.setIcon(this.btn, p); }
-  toggle() { this.audio.paused ? this.audio.play() : this.audio.pause(); }
-  async play(t, row, btn) {
-    if (this.current?.t.id === t.id && this.current.row === row) return this.toggle();
-    if (t.audioPath) t.url = await mediaUrl(t.audioPath);   // signed links expire after an hour
-    if (t.id.startsWith('dz:')) {   // Deezer preview links expire, get a fresh one
-      try { const fresh = await deezer('track/' + t.id.slice(3)); if (fresh.preview) t.url = fresh.preview; } catch {}
+  if (!drew) {
+    g.fillStyle = 'rgba(255,255,255,.08)'; g.beginPath(); g.roundRect(190, 480, 700, 700, 48); g.fill();
+    g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 22; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(470, 980); g.lineTo(470, 680); g.lineTo(680, 640); g.lineTo(680, 930); g.stroke();
+    g.fillStyle = 'rgba(255,255,255,.85)'; g.beginPath(); g.arc(430, 990, 55, 0, 7); g.fill(); g.beginPath(); g.arc(640, 940, 55, 0, 7); g.fill();
+  }
+  g.fillStyle = '#fff'; g.textAlign = 'center';
+  g.font = '700 64px system-ui, sans-serif'; g.fillText(t.title.length > 26 ? t.title.slice(0, 25) + '…' : t.title, 540, 1310);
+  g.fillStyle = 'rgba(255,255,255,.75)'; g.font = '500 44px system-ui, sans-serif'; g.fillText(t.creator.slice(0, 34), 540, 1385);
+  return new Promise(res => c.toBlob(b => res(new File([b], 'song.jpg', { type: 'image/jpeg' })), 'image/jpeg', 0.9));
+}
+async function songToStory(t) {
+  if (t.preview) return toast('Only full free songs can go in a story', 'error');
+  toast('Preparing your story...');
+  try {
+    let audio = t.audio instanceof Blob ? t.audio : null;
+    if (!audio) {
+      const url = t.audioPath ? await mediaUrl(t.audioPath) : t.url;
+      audio = await fetch(url).then(r => { if (!r.ok) throw 0; return r.blob(); });
     }
-    if (this.current) { this.current.row.classList.remove('playing'); this.setIcon(this.current.btn, false); }
-    this.current = { t, row, btn };
-    if (this.objUrl) { URL.revokeObjectURL(this.objUrl); this.objUrl = null; }
-    if (t.audio instanceof Blob) { this.objUrl = URL.createObjectURL(t.audio); this.audio.src = this.objUrl; } else this.audio.src = t.url;
-    this.audio.play().catch(() => {});
-    row.classList.add('playing'); row.style.setProperty('--p', '0');
-    this.title.textContent = t.title; this.artist.textContent = t.creator + (t.preview ? ' · 30 sec preview' : ''); this.el.hidden = false;
-  }
+    if (audio.size > 45 * 1024 * 1024) return toast('This song is too long for a story', 'error');
+    const type = audio.type && audio.type.startsWith('audio/') ? audio.type : 'audio/mpeg';
+    const file = new File([audio], 'song.' + (type.split('/')[1] || 'mp3').replace('mpeg', 'mp3'), { type });
+    const img = await songStoryImage(t);
+    openStoryWith(img, { file, title: (t.title + ' · ' + t.creator).slice(0, 60) });
+  } catch { toast('Could not prepare this song for a story', 'error'); }
+}
+export function shareSong(t) {
+  const acts = [{ label: 'Send in a chat', run: () => sendToChats({ share: shareData(t) }, 'this song') }];
+  if (!t.preview) acts.push({ label: 'Add to your story', run: () => songToStory(t) });
+  acts.push({ label: 'Copy song info', run: async () => {
+    try { await navigator.clipboard.writeText(`${t.title} - ${t.creator} (on Lumen)`); toast('Copied'); } catch { toast('Could not copy', 'error'); }
+  } });
+  if (navigator.share) acts.push({ label: 'Share to another app', run: () => navigator.share({ title: t.title, text: `${t.title} - ${t.creator}, listening on Lumen` }).catch(() => {}) });
+  sheet(t.title, acts);
+}
+gp.setShare(shareSong);
+function trackMenu(t, row) {
+  const acts = [{ label: 'Share', run: () => shareSong(t) }];
+  if (t.licenseUrl) acts.push({ label: 'License: ' + (LICENSE_NAMES[t.license] || t.license), run: () => window.open(t.licenseUrl, '_blank', 'noopener') });
+  if (t.dbId && t.ownerId === state.me.id) acts.push({ label: 'Delete song', danger: true, run: () => deleteLumenTrack(t, row) });
+  else if (t.dbId) acts.push({ label: 'Report', danger: true, run: () => reportMusic(t, row) });
+  sheet(t.title, acts);
 }
 
 // A song row. Free songs get a "save to app" button; Deezer songs are previews only.
 function trackRow(t, player, { onDelete, onUnsave } = {}) {
   const playBtn = h('button', { class: 'mu-play', 'aria-label': 'Play' }, icon('play', 18));
   const coverSrc = t.coverBlob instanceof Blob ? URL.createObjectURL(t.coverBlob) : t.cover;
-  const badge = t.dbId ? h('button', { class: 'mu-dl', 'aria-label': 'More options', title: 'More', onclick: () => lumenTrackMenu(t, row) }, icon('more', 19))
-    : t.preview ? h('span', { class: 'mu-lic' }, 'PREVIEW')
-    : h('a', { class: 'mu-lic', href: t.licenseUrl, target: '_blank', rel: 'noopener', title: 'License: ' + (LICENSE_NAMES[t.license] || t.license) },
-      t.license === 'cc0' || t.license === 'pdm' ? 'FREE' : t.license.toUpperCase());
+  const badge = h('button', { class: 'mu-dl', 'aria-label': 'More options for ' + t.title, title: 'More', onclick: () => trackMenu(t, row) }, icon('more', 19));
   let action = null;
   if (onDelete) {
     action = h('button', { class: 'mu-dl', 'aria-label': 'Remove ' + t.title, title: 'Remove from downloads', onclick: () => onDelete(t, row) }, icon('trash', 19));
@@ -247,10 +291,12 @@ function trackRow(t, player, { onDelete, onUnsave } = {}) {
     h('img', { src: coverSrc || '', alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => { e.target.style.visibility = 'hidden'; } }),
     h('div', { class: 'mu-track-text' },
       h('strong', {}, t.title),
-      h('span', { class: 'muted small' }, t.creator + (t.duration ? ' · ' + mmss(t.duration) : ''))),
-    badge, mark, action, playBtn);
+      h('span', { class: 'muted small' }, t.creator + (t.preview ? ' · preview' : t.duration ? ' · ' + mmss(t.duration) : ''))),
+    mark, action, badge, playBtn);
   if (t.coverPath && !(t.coverBlob instanceof Blob)) mediaUrl(t.coverPath).then(u => { if (u) { const im = row.querySelector('img'); im.style.visibility = ''; im.src = u; } });
   playBtn.onclick = () => player.play(t, row, playBtn);
+  row._track = t; row.dataset.tid = t.id;
+  if (gp.current?.id === t.id) queueMicrotask(syncRows);
   return row;
 }
 
@@ -268,19 +314,13 @@ async function lumenTracks({ q = '', before = null, limit = 10 } = {}) {
   await signUrls(data.flatMap(r => [r.cover_path].filter(Boolean)));
   return { rows: data.filter(r => !hidden.has(r.id)), last: data.length ? data[data.length - 1].created_at : null, more: data.length === limit };
 }
-function lumenTrackMenu(t, row) {
-  const mine = t.ownerId === state.me.id;
-  sheet(t.title, mine ? [
-    { label: 'Delete song', danger: true, run: async () => {
-      if (!await confirmDialog(`Delete "${t.title}"? It will be removed from Lumen for everyone.`, 'Delete')) return;
-      const { error } = await sb.from('music_tracks').delete().eq('id', t.dbId);
-      if (error) return fail(error);
-      sb.storage.from('media').remove([t.audioPath, t.coverPath].filter(Boolean));
-      row.remove(); toast('Song deleted');
-    } },
-  ] : [
-    { label: 'Report', danger: true, run: () => reportMusic(t, row) },
-  ]);
+async function deleteLumenTrack(t, row) {
+  if (!await confirmDialog(`Delete "${t.title}"? It will be removed from Lumen for everyone.`, 'Delete')) return;
+  const { error } = await sb.from('music_tracks').delete().eq('id', t.dbId);
+  if (error) return fail(error);
+  if (gp.current?.id === t.id) gp.stop();
+  sb.storage.from('media').remove([t.audioPath, t.coverPath].filter(Boolean));
+  row.remove(); toast('Song deleted');
 }
 function reportMusic(t, row) {
   const reasons = [['not_theirs', 'They do not own this music'], ['spam', 'Spam'], ['hate', 'Hate speech'], ['nudity', 'Sexual content'], ['violence', 'Violence'], ['other', 'Something else']];
@@ -408,7 +448,7 @@ function freeList(player, getQuery, { perArtist: cap = 2 } = {}) {
 }
 
 export async function viewMusic(root, cleanups) {
-  const player = new Player(cleanups);
+  const player = P;
   const input = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search songs and artists', autocomplete: 'off', enterkeyhint: 'search' });
   const clearBtn = h('button', { class: 'mu-clear', 'aria-label': 'Clear search', hidden: true }, icon('x', 16));
   const bar = h('label', { class: 'mu-search' }, icon('search', 20), input, clearBtn);
@@ -447,7 +487,7 @@ export async function viewMusic(root, cleanups) {
   lumenMore.onclick = async () => { lumenMore.disabled = true; await loadLumen(false); lumenMore.disabled = false; };
   loadLumen(true);
   const home = h('div', {}, popular, h('hr', { class: 'mu-line' }), lumenSec, h('hr', { class: 'mu-line' }), free);
-  root.append(h('div', { class: 'music' }, bar, h('hr', { class: 'mu-line' }), results, home), player.el);
+  root.append(h('div', { class: 'music' }, bar, h('hr', { class: 'mu-line' }), results, home));
 
   popularArtists().then(list => {
     row.replaceChildren(...(list.length ? list.map(artistCircle) : [h('p', { class: 'muted small' }, 'No artists to show right now.')]));
@@ -490,13 +530,13 @@ export async function viewMusic(root, cleanups) {
 }
 
 export async function viewSavedMusic(root, cleanups) {
-  const player = new Player(cleanups);
+  const player = P;
   const list = h('div', { class: 'mu-tracks free' }, h('div', { class: 'spinner' }));
   const note = h('p', { class: 'muted small center mu-note' });
   root.append(h('header', { class: 'page-head mu-head' },
     h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/music') }, icon('back', 26)),
     h('strong', { class: 'grow center' }, 'Saved'), h('span', { style: 'width:40px' })),
-    h('div', { class: 'music' }, list, note), player.el);
+    h('div', { class: 'music' }, list, note));
   const { data, error } = await sb.from('music_saves').select('track_id,track').eq('user_id', state.me.id).order('created_at', { ascending: false }).limit(1000);
   if (error) { list.replaceChildren(); return fail(error); }
   await loadBookmarks(); loadSavedIds().catch(() => {});
@@ -508,13 +548,13 @@ export async function viewSavedMusic(root, cleanups) {
 }
 
 export async function viewDownloads(root, cleanups) {
-  const player = new Player(cleanups);
+  const player = P;
   const list = h('div', { class: 'mu-tracks free' }, h('div', { class: 'spinner' }));
   const usage = h('p', { class: 'muted small center mu-note' });
   root.append(h('header', { class: 'page-head mu-head' },
     h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/music') }, icon('back', 26)),
     h('strong', { class: 'grow center' }, 'Downloads'), h('span', { style: 'width:40px' })),
-    h('div', { class: 'music' }, list, usage), player.el);
+    h('div', { class: 'music' }, list, usage));
   const draw = async () => {
     let items = [];
     try { items = await listSaved(); } catch { list.replaceChildren(h('p', { class: 'muted center pad' }, 'Downloads are not available in this browser.')); return; }
@@ -525,24 +565,18 @@ export async function viewDownloads(root, cleanups) {
   };
   async function onDelete(t, row) {
     if (!await confirmDialog(`Remove "${t.title}" from your downloads?`, 'Remove')) return;
-    if (player.current?.t.id === t.id) player.audio.pause();
+    if (gp.current?.id === t.id) gp.stop();
     await deleteTrack(t.id); row.remove(); draw();
   }
   draw();
 }
 
 export async function viewArtist(root, cleanups, id) {
-  const audio = new Audio();
-  audio.preload = 'none';
-  let playing = null;   // { btn, row }
-  cleanups.push(() => { audio.pause(); audio.src = ''; });
-
   const head = h('header', { class: 'page-head mu-head' },
     h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/music') }, icon('back', 26)),
     h('span', { class: 'grow' }));
   const body = h('div', { class: 'mu-artist-page' }, h('div', { class: 'spinner' }));
   root.append(head, body);
-
   let artist, top;
   try {
     [artist, top] = await Promise.all([deezer('artist/' + id), deezer(`artist/${id}/top`, { limit: 20 })]);
@@ -550,52 +584,54 @@ export async function viewArtist(root, cleanups, id) {
     body.replaceChildren(h('p', { class: 'muted center pad' }, e.message));
     return;
   }
-  const tracks = (top.data || []);
+  const tracks = (top.data || []).filter(t => t.preview).map(deezerTrack);
   const fans = artist.nb_fan || 0;
-
-  const stop = () => {
-    audio.pause();
-    if (playing) { playing.row.classList.remove('playing'); playing.btn.replaceChildren(icon('play', 18)); playing.btn.setAttribute('aria-label', 'Play preview'); }
-    playing = null;
-  };
-  audio.addEventListener('ended', stop);
-  audio.addEventListener('timeupdate', () => {
-    if (playing && audio.duration) playing.row.style.setProperty('--p', (audio.currentTime / audio.duration).toFixed(3));
-  });
-
-  const rows = tracks.map((t, i) => {
-    const btn = h('button', { class: 'mu-play', 'aria-label': 'Play preview', disabled: !t.preview }, icon('play', 18));
-    const row = h('div', { class: 'mu-track' },
-      h('span', { class: 'mu-rank' }, String(i + 1)),
-      h('img', { src: t.album?.cover_small || '', alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }),
-      h('div', { class: 'mu-track-text' },
-        h('strong', {}, t.title_short || t.title),
-        h('span', { class: 'muted small' }, t.explicit_lyrics ? h('span', { class: 'mu-e', title: 'Explicit' }, 'E') : null, (t.album?.title || '') + ' · ' + mmss(t.duration || 0))),
-      btn);
-    btn.onclick = () => {
-      if (playing?.btn === btn) {
-        if (audio.paused) { audio.play(); btn.replaceChildren(icon('pause', 18)); } else { audio.pause(); btn.replaceChildren(icon('play', 18)); }
-        return;
-      }
-      stop();
-      audio.src = t.preview;
-      audio.play().catch(() => {});
-      playing = { btn, row };
-      row.classList.add('playing'); row.style.setProperty('--p', '0');
-      btn.replaceChildren(icon('pause', 18)); btn.setAttribute('aria-label', 'Pause preview');
-    };
-    return row;
-  });
-
+  const list = h('div', { class: 'mu-tracks ranked' }, ...tracks.map(t => trackRow(t, P)));
   body.replaceChildren(
     h('div', { class: 'mu-hero' },
       h('img', { class: 'mu-hero-pic', src: artist.picture_xl || artist.picture_big, alt: artist.name, referrerpolicy: 'no-referrer' }),
       h('h1', { class: 'mu-hero-name' }, artist.name),
       h('p', { class: 'mu-listeners' }, h('strong', {}, fans.toLocaleString()), ' fans'),
-      h('p', { class: 'muted small' }, `${compact(fans)} people follow ${artist.name} on Deezer · ${artist.nb_album || 0} albums`)),
+      h('p', { class: 'muted small' }, `${compact(fans)} people follow ${artist.name} on Deezer · ${artist.nb_album || 0} albums`),
+      tracks.length ? h('button', { class: 'btn primary mu-playall', onclick: () => gp.play(tracks[0], tracks) }, icon('play', 16), ' Play') : null),
     h('hr', { class: 'mu-line' }),
     h('h3', { class: 'mu-title' }, 'Popular'),
-    rows.length ? h('div', { class: 'mu-tracks' }, ...rows) : h('p', { class: 'muted' }, 'No songs found.'),
+    tracks.length ? list : h('p', { class: 'muted' }, 'No songs found.'),
     h('p', { class: 'muted small center mu-note' }, 'Song previews are 30 seconds, provided by Deezer.'));
 }
 
+// Songs someone published, for the Music tab on their profile
+export function userMusic(userId) {
+  const list = h('div', { class: 'mu-tracks pf-music' }, h('div', { class: 'spinner' }));
+  sb.from('music_tracks').select('*').eq('owner_id', userId).order('created_at', { ascending: false }).limit(200).then(({ data, error }) => {
+    if (error) { list.replaceChildren(); return fail(error); }
+    const mine = userId === state.me.id;
+    list.replaceChildren(...(data.length ? data.map(r => trackRow(lumenTrack(r), P)) : [h('div', { class: 'pick-empty' }, icon('music', 36),
+      h('strong', {}, mine ? 'Share your sound' : 'No songs yet'),
+      mine ? h('button', { class: 'btn primary', onclick: () => go('#/music/upload') }, 'Publish a song') : h('p', { class: 'muted small' }, 'Songs they publish will show here.'))]));
+  });
+  return list;
+}
+
+// A shared song inside a chat: plays right there, through the app-wide player
+export function trackShareCard(s) {
+  const t = { ...s };
+  delete t.kind;
+  const img = h('img', { alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+  (t.coverPath ? mediaUrl(t.coverPath) : Promise.resolve(t.cover)).then(u => { if (u) img.src = u; else img.style.visibility = 'hidden'; });
+  img.onerror = () => { img.style.visibility = 'hidden'; };
+  const btn = h('button', { class: 'sc-play', 'aria-label': 'Play ' + t.title, onclick: (e) => { e.stopPropagation(); gp.play(t, [t]); } }, icon('play', 18));
+  const card = h('div', { class: 'share-card track-share' },
+    h('span', { class: 'sc-cover' }, img, h('span', { class: 'sc-note' }, icon('music', 13))),
+    h('span', { class: 'sc-text' }, h('strong', {}, t.title), h('span', { class: 'muted small' }, t.creator + (t.preview ? ' · preview' : ''))),
+    btn);
+  let shown = false;
+  const paint = () => {
+    if (card.isConnected) shown = true;
+    else if (shown) { window.removeEventListener('lumen-player', paint); return; }   // the chat was closed
+    const on = gp.current?.id === t.id && gp.playing; btn.replaceChildren(icon(on ? 'pause' : 'play', 18)); card.classList.toggle('playing', gp.current?.id === t.id);
+  };
+  window.addEventListener('lumen-player', paint);
+  paint();
+  return card;
+}

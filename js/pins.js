@@ -1,6 +1,8 @@
 // Home: a Pinterest-style board of ideas. Pins people post on Lumen are mixed with
 // Creative Commons photos from Openverse, saved into boards, and searchable.
 import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy, debounce, avatar, uploadFile, mediaUrl, signUrls, timeAgo } from './core.js';
+import { sendToChats } from './feed.js';
+import { openStoryWith } from './create.js';
 
 const TOPICS = [
   ['', 'For you'], ['fashion', 'Fashion'], ['home decor', 'Home decor'], ['food', 'Food'], ['travel', 'Travel'], ['art', 'Art'],
@@ -146,31 +148,45 @@ async function saveToBoard(p, onChange) {
   modal('Save to a collection', [list, form]);
 }
 
+// The picture behind a pin, as a file (for stories and downloads)
+async function pinBlob(p) {
+  const urls = p.imagePath ? [await mediaUrl(p.imagePath)] : [p.full, p.image].filter(Boolean);
+  for (const u of urls) {
+    try { const r = await fetch(u); if (r.ok) { const b = await r.blob(); if (b.type.startsWith('image/')) return b; } } catch {}
+  }
+  throw new Error('This picture cannot be saved from its website');
+}
+const pinFileName = (p, type) => ((p.title || 'lumen-idea').replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 60) || 'lumen-idea') + '.' + ((type || 'image/jpeg').split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+async function downloadPin(p) {
+  toast('Downloading...');
+  try {
+    const b = await pinBlob(p);
+    const a = h('a', { href: URL.createObjectURL(b), download: pinFileName(p, b.type) });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast(p.id ? 'Saved to your device' : 'Saved to your device. ' + (p.license === 'cc0' || p.license === 'pdm' ? 'Free to use.' : 'Credit ' + (p.creator || 'the photographer') + ' if you share it.'));
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function pinToStory(p) {
+  toast('Preparing your story...');
+  try { const b = await pinBlob(p); openStoryWith(new File([b], pinFileName(p, b.type), { type: b.type })); }
+  catch (e) { toast(e.message, 'error'); }
+}
 function sharePin(p) {
   const link = location.origin + location.pathname + '#/pin/' + p.key;
-  const acts = [{ label: 'Send in a chat', run: () => shareLink(link, p) }];
-  acts.push({ label: 'Copy link', run: async () => { try { await navigator.clipboard.writeText(link); toast('Link copied'); } catch { toast('Could not copy the link', 'error'); } } });
-  if (navigator.share) acts.push({ label: 'Share to another app', run: () => navigator.share({ title: p.title || 'A pin on Lumen', url: link }).catch(() => {}) });
+  const acts = [
+    { label: 'Send in a chat', run: () => sendToChats({ share: { kind: 'pin', ...snapshot(p) } }, 'this idea') },
+    { label: 'Add to your story', run: () => pinToStory(p) },
+    { label: 'Download picture', run: () => downloadPin(p) },
+    { label: 'Copy link', run: async () => { try { await navigator.clipboard.writeText(link); toast('Link copied'); } catch { toast('Could not copy the link', 'error'); } } },
+  ];
+  if (navigator.share) acts.push({ label: 'Share to another app', run: () => navigator.share({ title: p.title || 'An idea on Lumen', url: link }).catch(() => {}) });
   sheet('Share', acts);
-}
-// Pins are not posts, so a chat gets the pin link as a message
-async function shareLink(link, p) {
-  const { data, error } = await sb.from('conversations').select('id,is_group,title,conversation_members(user_id,profiles(username))').limit(50);
-  if (error) return fail(error);
-  const m = modal('Send to', h('div', { class: 'sheet' }, (data || []).map(c => {
-    const others = (c.conversation_members || []).filter(x => x.user_id !== state.me.id).map(x => x.profiles?.username).filter(Boolean);
-    const label = c.is_group ? (c.title || others.join(', ')) : others[0] || 'Chat';
-    return h('button', { class: 'sheet-item', onclick: async () => {
-      m.close();
-      const { error: e2 } = await sb.from('messages').insert({ conversation_id: c.id, body: (p.title ? p.title + '\n' : '') + link });
-      if (e2) fail(e2); else toast('Sent to ' + label);
-    } }, label);
-  })));
 }
 
 function pinMenu(p, card, onRemoved) {
   const mine = p.ownerId === state.me.id;
-  const acts = [{ label: 'Save to a collection', run: () => saveToBoard(p) }, { label: 'Share', run: () => sharePin(p) }];
+  const acts = [{ label: 'Save to a collection', run: () => saveToBoard(p) }, { label: 'Share', run: () => sharePin(p) }, { label: 'Download picture', run: () => downloadPin(p) }];
   if (mine) acts.push({ label: 'Delete pin', danger: true, run: async () => {
     if (!await confirmDialog('Delete this pin? It will be removed from every collection.', 'Delete')) return;
     const { error } = await sb.from('pins').delete().eq('id', p.id);
@@ -413,6 +429,7 @@ export async function viewPin(root, cleanups, key) {
       h('button', { class: 'pd-back', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/') }, icon('back', 24))),
     h('div', { class: 'pd-actions' },
       h('button', { class: 'icon-btn', 'aria-label': 'Share', onclick: () => sharePin(p) }, icon('send', 24)),
+      h('button', { class: 'icon-btn', 'aria-label': 'Download picture', onclick: () => downloadPin(p) }, icon('download', 24)),
       h('button', { class: 'icon-btn', 'aria-label': 'More options', onclick: () => pinMenu(p, null, () => go('#/')) }, icon('more', 24)),
       h('span', { class: 'grow' }),
       p.link ? h('a', { class: 'pd-visit', href: p.link, target: '_blank', rel: 'noopener nofollow' }, 'Visit') : null,
@@ -593,4 +610,36 @@ export function viewNewPin(root) {
       busy(publish, false); fail(err);
     }
   };
+}
+
+// Pins someone created, for the Pins tab on their profile
+export function userPins(userId, cleanups) {
+  const grid = masonry();
+  const status = h('div', {}, h('div', { class: 'spinner' }));
+  const sentinel = h('div', { class: 'mu-sentinel' });
+  let before = null, done = false, loading = false;
+  const more = async () => {
+    if (loading || done) return; loading = true;
+    try {
+      const r = await lumenPins({ owner: userId, before, limit: 20 });
+      before = r.last; done = r.done; r.pins.forEach(p => grid.add(p, pinCard(p)));
+    } catch (e) { done = true; fail(e); }
+    loading = false; status.replaceChildren();
+    if (!grid.count()) status.replaceChildren(h('div', { class: 'pick-empty' }, icon('image', 36),
+      h('strong', {}, userId === state.me.id ? 'Share your first idea' : 'No pins yet'),
+      userId === state.me.id ? h('button', { class: 'btn primary', onclick: () => go('#/pin/new') }, 'Create a pin') : h('p', { class: 'muted small' }, 'Pins they create will show here.')));
+  };
+  const io = new IntersectionObserver(e => { if (e[0].isIntersecting) more(); }, { rootMargin: '700px' });
+  io.observe(sentinel); cleanups.push(() => io.disconnect());
+  more();
+  return { el: h('div', { class: 'pf-pins' }, grid.el, status, sentinel), stop: () => io.disconnect() };
+}
+// A shared pin inside a chat
+export function pinShareCard(s) {
+  const img = h('img', { alt: s.title || '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+  (s.imagePath ? mediaUrl(s.imagePath) : Promise.resolve(s.image)).then(u => { img.src = u || ''; });
+  img.onerror = () => { if (s.full && img.src !== s.full) img.src = s.full; };
+  return h('button', { class: 'share-card pin-share', onclick: () => go('#/pin/' + s.key) },
+    h('span', { class: 'sc-img', style: `aspect-ratio:${s.w || 3}/${s.h || 4}` }, img),
+    h('span', { class: 'sc-text' }, h('strong', {}, s.title || 'An idea'), h('span', { class: 'muted small' }, s.creator ? 'by ' + s.creator : 'Idea on Lumen')));
 }

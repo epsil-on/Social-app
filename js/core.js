@@ -100,6 +100,8 @@ const P = {
   arrowLeft: '<path d="M20 12H5"/><path d="m11 6-6 6 6 6"/>',
   arrowRight: '<path d="M4 12h15"/><path d="m13 6 6 6-6 6"/>',
   download: '<path d="M12 3v11"/><path d="m7.5 10 4.5 4.5 4.5-4.5"/><path d="M4 14v3.5A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V14"/>',
+  skipNext: '<path d="m5 4 11 8-11 8z" fill="currentColor"/><path d="M19 5v14"/>',
+  skipPrev: '<path d="M19 4 8 12l11 8z" fill="currentColor"/><path d="M5 5v14"/>',
   chevDown: '<path d="m6 9 6 6 6-6"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
   bellOff: '<path d="M13.7 21a2 2 0 0 1-3.4 0M18.6 13A17.9 17.9 0 0 1 18 8M6.3 6.3A6 6 0 0 0 6 8c0 7-3 9-3 9h14M18 8a6 6 0 0 0-9.3-5"/><path d="M2 2l20 20"/>',

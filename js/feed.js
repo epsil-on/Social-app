@@ -128,40 +128,46 @@ async function showLikers(postId) {
 }
 
 // ---------- share a post into a chat ----------
-export async function shareToDM(p) {
+// Pick a chat (recent ones, or search people) and send something into it
+export function sendToChats(fields, what = 'this') {
   const results = h('div', { class: 'list' });
   const input = h('input', { type: 'search', placeholder: 'Search people', class: 'input' });
   const m = modal('Send to', [input, results]);
-  async function send(convId, label) {
-    const { error } = await sb.from('messages').insert({ conversation_id: convId, shared_post_id: p.id });
-    if (error) return fail(error);
-    m.close(); toast('Sent to ' + label);
+  const sent = new Set();
+  async function send(convId, label, btn) {
+    if (sent.has(convId)) return;
+    busy(btn, true, '...');
+    const { error } = await sb.from('messages').insert({ conversation_id: convId, ...fields });
+    if (error) { busy(btn, false); return fail(error); }
+    sent.add(convId); btn.textContent = 'Sent'; btn.disabled = true; btn.classList.remove('primary');
+    toast('Sent to ' + label);
   }
   async function showRecent() {
     const { data, error } = await sb.rpc('get_inbox');
     if (error) return fail(error);
-    const rows = data.filter(c => c.my_status === 'accepted' && !c.is_locked).slice(0, 15);
+    const rows = data.filter(c => c.my_status === 'accepted' && !c.is_locked).slice(0, 20);
     results.replaceChildren(...rows.map(c => {
       const name = c.is_group ? (c.title || c.member_names) : c.peer_username;
+      const btn = h('button', { class: 'btn primary small', onclick: () => send(c.conversation_id, name, btn) }, 'Send');
       return h('div', { class: 'user-row' }, c.is_group ? h('div', { class: 'av empty group', style: 'width:44px;height:44px' }, icon('users', 22)) : avatar(c.peer_avatar, 44),
-        h('div', { class: 'grow strong' }, name),
-        h('button', { class: 'btn primary small', onclick: () => send(c.conversation_id, name) }, 'Send'));
+        h('div', { class: 'grow strong' }, name), btn);
     }));
-    if (!rows.length) results.append(h('p', { class: 'muted center' }, 'Search for someone to send this post to'));
+    if (!rows.length) results.append(h('p', { class: 'muted center' }, `Search for someone to send ${what} to`));
   }
   input.addEventListener('input', async () => {
     if (!input.value.trim()) return showRecent();
     try {
       const users = await searchUsers(input.value);
-      results.replaceChildren(...users.map(u => userRow(u, h('button', { class: 'btn primary small', onclick: async () => {
+      results.replaceChildren(...users.map(u => { const btn = h('button', { class: 'btn primary small', onclick: async () => {
         const { data, error } = await sb.rpc('start_direct', { p_other: u.id });
         if (error) return fail(error);
-        send(data, u.username);
-      } }, 'Send'))));
+        send(data, u.username, btn);
+      } }, 'Send'); return userRow(u, btn); }));
     } catch (e) { fail(e); }
   });
   showRecent();
 }
+export function shareToDM(p) { sendToChats({ shared_post_id: p.id }, 'this post'); }
 
 // ---------- views ----------
 export const FEEDS = {

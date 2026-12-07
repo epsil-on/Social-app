@@ -4,6 +4,8 @@ import { sb, state, h, icon, go, toast, fail, modal, confirmDialog, busy, timeAg
 import { loadNotes } from './notes.js';
 import { startCall, callLabel } from './calls.js';
 import { unseenMissedCount } from './calllog.js';
+import { pinShareCard } from './pins.js';
+import { trackShareCard } from './music.js';
 import { refreshBadges } from './app.js';
 
 // ---------- locked chats PIN (full-screen keypad) ----------
@@ -109,6 +111,8 @@ function preview(c) {
   if (c.last_media_type === 'image') return who + 'Sent a photo';
   if (c.last_media_type === 'video') return who + 'Sent a video';
   if (c.last_media_type === 'audio') return who + 'Sent a voice message';
+  if (c.last_share === 'pin') return who + 'Shared an idea';
+  if (c.last_share === 'track') return who + 'Shared a song';
   if (c.last_message_at) return who + 'Shared a post';
   return 'No messages yet';
 }
@@ -371,8 +375,10 @@ export async function viewChat(root, cleanups, convId) {
   function msgEl(m, prevSender) {
     const mine = m.sender_id === state.me.id;
     const sender = byId.get(m.sender_id);
-    const bubble = h('div', { class: 'bubble' + (m.media_path || m.shared_post_id ? ' media' : '') + (m.call_id ? ' call-bubble' : '') });
+    const bubble = h('div', { class: 'bubble' + (m.media_path || m.shared_post_id || m.share ? ' media' : '') + (m.call_id ? ' call-bubble' : '') });
     if (m.call_id) bubble.append(callEntry(m.call_id));
+    if (m.share?.kind === 'pin') bubble.append(pinShareCard(m.share));
+    if (m.share?.kind === 'track') bubble.append(trackShareCard(m.share));
     if (m.shared_post_id) bubble.append(sharedPost(m.shared_post_id));
     if (m.media_path) bubble.append(mediaEl({ path: m.media_path, type: m.media_type }, { autoplay: false, controls: m.media_type !== 'image', cls: 'msg-media' }));
     if (m.body) bubble.append(h('span', { class: 'msg-text' }, m.body));

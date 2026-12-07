@@ -1,4 +1,6 @@
 // Profile, edit profile, followers, search, notifications, settings, period tracker.
+import { userPins } from './pins.js';
+import { userMusic } from './music.js';
 import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy, timeAgo, debounce,
   avatar, signUrls, mediaUrl, uploadFile, searchUsers, userRow } from './core.js';
 import { setPinDialog } from './dm.js';
@@ -240,18 +242,22 @@ export async function viewProfile(root, cleanups, username) {
     };
   }
 
-  const grid = h('div', { class: 'grid rect' });
-  const tabsDef = [['user', 'grid', 'Posts'], ['user_reels', 'reels', 'Reels'], ['user_reposts', 'repost', 'Reposts']];
+  const tabBody = h('div', { class: 'profile-tab-body' });
+  const tabsDef = [['user', 'grid', 'Posts'], ['user_reels', 'reels', 'Reels'], ['pins', 'image', 'Pins'], ['music', 'music', 'Music'], ['user_reposts', 'repost', 'Reposts']];
   let stopGrid = null, tab = 'user';
   const tabs = h('div', { class: 'profile-tabs', role: 'tablist' });
   const drawTabs = () => tabs.replaceChildren(...tabsDef.map(([k, ic, label]) =>
     h('button', { class: 'profile-tab' + (tab === k ? ' on' : ''), role: 'tab', 'aria-selected': String(tab === k), 'aria-label': label, title: label, onclick: () => showTab(k) }, icon(ic, 22))));
   function showTab(k) {
     tab = k; drawTabs();
-    stopGrid?.(); grid.replaceChildren();
+    stopGrid?.(); stopGrid = null;
+    if (k === 'pins') { const v = userPins(p.id, cleanups); stopGrid = v.stop; tabBody.replaceChildren(v.el); return; }
+    if (k === 'music') { tabBody.replaceChildren(userMusic(p.id)); return; }
+    const grid = h('div', { class: 'grid rect' });
+    tabBody.replaceChildren(grid);
     stopGrid = gridPaginate(grid, k, p.id, cleanups);
   }
-  root.append(tabs, grid);
+  root.append(tabs, tabBody);
   showTab('user');
 }
 

@@ -1,4 +1,5 @@
 // Create flow: Post / Reel / Story chooser, gallery, in-app camera, editors.
+import { player } from './player.js';
 import { sb, state, h, icon, go, toast, fail, modal, sheet, busy, kindOf, uploadFile, avatar,
   signUrls, searchUsers, userRow, createRecorder, debounce } from './core.js';
 
@@ -98,6 +99,12 @@ export function startCreate(kind) {
   openGallery(kind);
   go('#/create/' + kind);
 }
+// Open the story editor with a picture (and optionally a song) already in it
+export function openStoryWith(file, music = null) {
+  state.pendingCreate = { kind: 'story', files: [file], music };
+  if (location.hash === '#/create/story') window.dispatchEvent(new Event('create-files'));
+  else go('#/create/story');
+}
 export function openCreateMenu() {
   sheet('Create', [
     { label: 'Post', run: () => startCreate('post') },
@@ -130,7 +137,7 @@ export async function viewCreateMedia(root, cleanups, kind) {
     const files = p.files.filter(f => kind === 'reel' ? kindOf(f) === 'video' : ['image', 'video'].includes(kindOf(f)));
     if (files.length !== p.files.length) toast(kind === 'reel' ? 'Reels need a video' : 'Some files were skipped (unsupported type)', 'error');
     if (!files.length) return;
-    openEditor(files);
+    openEditor(files, p.music);
   };
   window.addEventListener('create-files', onFiles);
   cleanups.push(() => window.removeEventListener('create-files', onFiles));
@@ -145,8 +152,8 @@ export async function viewCreateMedia(root, cleanups, kind) {
         h('button', { class: 'cr-tile', onclick: () => openGallery(kind) }, icon('image', 34), h('strong', {}, 'Gallery'),
           h('span', { class: 'small' }, kind === 'reel' ? 'Choose a video' : kind === 'post' ? 'Up to 10 photos or videos' : 'Choose a photo or video'))));
   }
-  function openEditor(files) {
-    if (kind === 'story') storyEditor(screen, cleanups, files[0], showPicker);
+  function openEditor(files, music) {
+    if (kind === 'story') storyEditor(screen, cleanups, files[0], showPicker, music);
     else postEditor(screen, cleanups, kind, files, showPicker);
   }
   showPicker();
@@ -712,7 +719,7 @@ function askText(title, placeholder) {
   });
 }
 
-function storyEditor(screen, cleanups, file, back) {
+function storyEditor(screen, cleanups, file, back, presetMusic = null) {
   const baseType = kindOf(file);
   const baseUrl = URL.createObjectURL(file);
   const extraUrls = [];
@@ -756,13 +763,16 @@ function storyEditor(screen, cleanups, file, back) {
     const f = musicPick.files[0]; musicPick.value = '';
     if (!f || kindOf(f) !== 'audio') return;
     const title = await askText('Song title', f.name.replace(/\.[^.]+$/, '').slice(0, 40)) ?? f.name.replace(/\.[^.]+$/, '').slice(0, 40);
+    setMusic(f, title);
+  };
+  function setMusic(f, title) {
     if (music) removeItem(music.item);
     const p = pillSvg(title.slice(0, 40), { icon: '<path d="M12 27V8l17-3v17"/><circle cx="8" cy="27" r="4"/><circle cx="25" cy="22" r="4"/>' });
     const item = addItem({ type: 'sticker', src: svgUrl(p.svg), w: Math.min(0.8, p.w / 600), ratio: p.h / p.w, isMusic: true });
     music = { file: f, title, item, audio: new Audio(URL.createObjectURL(f)) };
     extraUrls.push(music.audio.src);
     music.audio.loop = true; music.audio.play().catch(() => {});
-  };
+  }
   cleanups.push(() => music?.audio.pause());
 
   Object.entries(FILTERS).forEach(([k, f]) => {
@@ -1010,6 +1020,7 @@ function storyEditor(screen, cleanups, file, back) {
   const ro = new ResizeObserver(() => { fitCanvas(); items.forEach(sizeItem); });
   ro.observe(stage);
   cleanups.push(() => ro.disconnect());
+  if (presetMusic) { player.pause(); requestAnimationFrame(() => setMusic(presetMusic.file, presetMusic.title)); }
 }
 
 // ---------- close friends list ----------

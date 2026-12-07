@@ -5,6 +5,7 @@ import { viewNoteComposer } from './notes.js';
 import { viewCreateMedia } from './create.js';
 import { initCalls, stopCalls } from './calls.js';
 import { viewCallLog } from './calllog.js';
+import { player } from './player.js';
 import { viewPins, viewPin, viewBoard, viewNewPin } from './pins.js';
 import { viewMusic, viewArtist, viewDownloads, viewSavedMusic, viewUploadMusic } from './music.js';
 import { rememberCurrent } from './accounts.js';
@@ -229,6 +230,7 @@ async function onSession(session) {
     cleanups.forEach(fn => { try { fn(); } catch {} }); cleanups = [];
     if (globalChannel) { sb.removeChannel(globalChannel); globalChannel = null; }
     stopCalls();
+    player.stop();
     authScreen();
     return;
   }

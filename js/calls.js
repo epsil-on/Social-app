@@ -1,5 +1,6 @@
 // Voice and video calls: WebRTC between the two phones, Supabase for ringing and signalling.
 import { sb, state, h, icon, toast, fail, avatar, signUrls, mediaUrl, go, modal } from './core.js';
+import { player } from './player.js';
 
 const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] };
 const RING_TIMEOUT = 40000;
@@ -77,6 +78,7 @@ export async function startCall(peer, conversationId, video) {
 }
 
 function getMedia(video, facing) {
+  player.pause();   // a call takes over the sound
   return navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true },
     video: video ? { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } } : false,
