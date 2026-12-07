@@ -238,7 +238,7 @@ function pinFeed({ query = '', topic = '', cleanups }) {
   const start = Math.floor(Math.random() * FOR_YOU.length);
   const seen = new Set();
   // For you: one search that asks for three themes at once (Openverse understands "a | b | c")
-  const forYouQuery = (page) => { const i = (start + (page - 1) * 3) % FOR_YOU.length; return [0, 1, 2].map(k => FOR_YOU[(i + k) % FOR_YOU.length]).join(' | '); };
+  const forYouQuery = (page) => { const i = (start + (page - 1) * 3) % FOR_YOU.length; return [0, 1, 2].map(k => { const t = FOR_YOU[(i + k) % FOR_YOU.length]; return t.includes(' ') ? '"' + t + '"' : t; }).join(' | '); };
   async function more() {
     if (loading || stopped || paused || (ovDone && luDone)) return;
     loading = true; status.replaceChildren(h('div', { class: 'spinner' }));
