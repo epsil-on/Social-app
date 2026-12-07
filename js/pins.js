@@ -31,7 +31,8 @@ function smartThumb(url, width, w = 640) {
 const ovPin = (t) => ({ key: 'ov:' + t.id, title: t.title || '', creator: t.creator || '', image: smartThumb(t.url, t.width), full: t.url,
   w: t.width || 3, h: t.height || 4, license: t.license, licenseUrl: t.license_url, landing: t.foreign_landing_url, source: t.source });
 async function openverseImages(q, page) {
-  const qs = new URLSearchParams({ q, page: String(page), page_size: '20', mature: 'false', size: 'large', source: 'flickr,wikimedia', category: q === 'art' ? 'digitized_artwork,illustration,photograph' : 'photograph' });
+  // Stock photo sites give the Pinterest look; Flickr adds real-life variety
+  const qs = new URLSearchParams({ q, page: String(page), page_size: '20', mature: 'false', size: 'medium,large', source: 'stocksnap,rawpixel,flickr' });
   const r = await fetch('https://api.openverse.org/v1/images/?' + qs);
   if (r.status === 401 || r.status === 400) return { pins: [], done: true };
   if (r.status === 429) throw new Error('Too many requests right now. Try again in a minute');
