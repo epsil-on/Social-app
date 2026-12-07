@@ -1400,8 +1400,12 @@ create or replace function public.push_dispatch() returns trigger
 language plpgsql security definer set search_path = public, vault, extensions as $$
 declare v_secret text;
 begin
-  if tg_table_name = 'calls' and new.status <> 'ringing' then return new; end if;
-  if tg_table_name = 'messages' and new.call_id is not null then return new; end if;
+  -- each table is checked on its own: a row only has its own table's fields
+  if tg_table_name = 'calls' then
+    if new.status <> 'ringing' then return new; end if;
+  elsif tg_table_name = 'messages' then
+    if new.call_id is not null then return new; end if;   -- call log entries are not news
+  end if;
   select decrypted_secret into v_secret from vault.decrypted_secrets where name = 'push_hook_secret';
   perform net.http_post(
     url := 'https://ssurgdkdkefpqqvbbnxd.supabase.co/functions/v1/push',
