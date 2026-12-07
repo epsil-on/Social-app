@@ -2,6 +2,7 @@
 // Creative Commons photos from Openverse, saved into boards, and searchable.
 import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy, debounce, avatar, uploadFile, mediaUrl, signUrls, timeAgo } from './core.js';
 import { sendToChats } from './feed.js';
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { openStoryWith } from './create.js';
 
 const TOPICS = [
@@ -154,7 +155,16 @@ async function pinBlob(p) {
   for (const u of urls) {
     try { const r = await fetch(u); if (r.ok) { const b = await r.blob(); if (b.type.startsWith('image/')) return b; } } catch {}
   }
-  throw new Error('This picture cannot be saved from its website');
+  // Some stock sites block other websites from reading their files: go through our relay
+  const { data: { session } } = await sb.auth.getSession();
+  for (const u of urls) {
+    try {
+      const r = await fetch(SUPABASE_URL + '/functions/v1/image-relay', { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session?.access_token, apikey: SUPABASE_KEY }, body: JSON.stringify({ url: u }) });
+      if (r.ok) { const b = await r.blob(); if (b.type.startsWith('image/')) return b; }
+    } catch {}
+  }
+  throw new Error('This picture cannot be saved right now');
 }
 const pinFileName = (p, type) => ((p.title || 'lumen-idea').replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 60) || 'lumen-idea') + '.' + ((type || 'image/jpeg').split('/')[1] || 'jpg').replace('jpeg', 'jpg');
 async function downloadPin(p) {
