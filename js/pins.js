@@ -30,14 +30,35 @@ function smartThumb(url, width, w = 640) {
 }
 const ovPin = (t) => ({ key: 'ov:' + t.id, title: t.title || '', creator: t.creator || '', image: smartThumb(t.url, t.width), full: t.url,
   w: t.width || 3, h: t.height || 4, license: t.license, licenseUrl: t.license_url, landing: t.foreign_landing_url, source: t.source });
+// Openverse limits anonymous requests, so answers are remembered for a few hours.
+const OV_CACHE_KEY = 'lumen.ovCache', OV_TTL = 6 * 3600 * 1000;
+const ovMem = new Map();
+function ovCacheGet(url) {
+  if (ovMem.has(url)) return ovMem.get(url);
+  try { const c = JSON.parse(localStorage.getItem(OV_CACHE_KEY) || '{}'); const e = c[url]; if (e && Date.now() - e.t < OV_TTL) { ovMem.set(url, e.d); return e.d; } } catch {}
+  return null;
+}
+function ovCacheSet(url, d) {
+  ovMem.set(url, d);
+  try {
+    const c = JSON.parse(localStorage.getItem(OV_CACHE_KEY) || '{}'); c[url] = { t: Date.now(), d };
+    const keys = Object.keys(c).sort((a, b) => c[b].t - c[a].t).slice(0, 60);   // keep the newest 60 answers
+    localStorage.setItem(OV_CACHE_KEY, JSON.stringify(Object.fromEntries(keys.map(k => [k, c[k]]))));
+  } catch {}
+}
+async function ovGet(url) {
+  const hit = ovCacheGet(url); if (hit) return hit;
+  let r;
+  try { r = await fetch(url); } catch { throw new Error('Inspiration is resting for a moment'); }   // refused requests come back without CORS
+  if (r.status === 401 || r.status === 400) return null;
+  if (!r.ok) throw new Error('Inspiration is resting for a moment');
+  const d = await r.json(); ovCacheSet(url, d); return d;
+}
 async function openverseImages(q, page, pageSize = 20) {
   // Stock photo sites: posed, published-for-reuse photos with the Pinterest look
   const qs = new URLSearchParams({ q, page: String(page), page_size: String(pageSize), mature: 'false', size: 'medium,large', source: 'stocksnap,rawpixel' });
-  const r = await fetch('https://api.openverse.org/v1/images/?' + qs);
-  if (r.status === 401 || r.status === 400) return { pins: [], done: true };
-  if (r.status === 429) throw new Error('Too many requests right now. Try again in a minute');
-  if (!r.ok) throw new Error('Could not load ideas');
-  const d = await r.json();
+  const d = await ovGet('https://api.openverse.org/v1/images/?' + qs);
+  if (!d) return { pins: [], done: true };
   return { pins: (d.results || []).filter(t => t.url && t.width && t.height).map(ovPin), done: page >= Math.min(d.page_count || 1, 12) };
 }
 const luPin = (p) => ({ key: 'lu:' + p.id, id: p.id, ownerId: p.owner_id, title: p.title || '', description: p.description || '', link: p.link,
@@ -213,39 +234,43 @@ function pinFeed({ query = '', topic = '', cleanups }) {
   const grid = masonry();
   const sentinel = h('div', { class: 'mu-sentinel' });
   const status = h('div');
-  let ovPage = 1, ovDone = false, luBefore = null, luDone = false, loading = false, termIdx = Math.floor(Math.random() * FOR_YOU.length), seen = new Set(), stopped = false;
+  let ovPage = 1, ovDone = false, luBefore = null, luDone = false, loading = false, paused = false, empties = 0, stopped = false;
+  const start = Math.floor(Math.random() * FOR_YOU.length);
+  const seen = new Set();
+  // For you: one search that asks for three themes at once (Openverse understands "a | b | c")
+  const forYouQuery = (page) => { const i = (start + (page - 1) * 3) % FOR_YOU.length; return [0, 1, 2].map(k => FOR_YOU[(i + k) % FOR_YOU.length]).join(' | '); };
   async function more() {
-    if (loading || stopped || (ovDone && luDone)) return;
+    if (loading || stopped || paused || (ovDone && luDone)) return;
     loading = true; status.replaceChildren(h('div', { class: 'spinner' }));
     const forYou = !query && !topic;
-    // For you: three themes per batch, woven together, so the feed never feels like one topic
-    const ideasLoad = forYou
-      ? Promise.allSettled([0, 1, 2].map(k => openverseImages(FOR_YOU[(termIdx + k) % FOR_YOU.length], Math.floor((termIdx + k) / FOR_YOU.length) + 1, 8)))
-          .then(rs => { const lists = rs.filter(r => r.status === 'fulfilled').map(r => r.value.pins); const out = [];
-            for (let i = 0; i < 8; i++) lists.forEach(l => l[i] && out.push(l[i])); return { pins: out, done: false }; })
-      : openverseImages(query || topic, ovPage);
     const [ov, lu] = await Promise.allSettled([
-      ovDone ? Promise.resolve({ pins: [], done: true }) : ideasLoad,
+      ovDone ? Promise.resolve({ pins: [], done: true }) : openverseImages(forYou ? forYouQuery(ovPage) : (query || topic), forYou ? 1 + Math.floor((ovPage - 1) / Math.ceil(FOR_YOU.length / 3)) : ovPage),
       luDone ? Promise.resolve({ pins: [], done: true }) : lumenPins({ before: luBefore, q: query, topic: query ? '' : topic, limit: 8 }),
     ]);
     if (stopped) return;
-    const a = ov.status === 'fulfilled' ? ov.value : { pins: [], done: true };
+    loading = false;
+    status.replaceChildren();
     const b = lu.status === 'fulfilled' ? lu.value : { pins: [], done: true, last: luBefore };
-    if (forYou) { termIdx += 3; ovDone = Math.floor(termIdx / FOR_YOU.length) + 1 > 30; }
-    else { ovPage++; ovDone = a.done; }
     luBefore = b.last || luBefore; luDone = b.done;
-    // Lumen pins first, then mixed in between the ideas
-    const out = []; const ideas = a.pins.slice();
+    let ideas = [];
+    if (ov.status === 'fulfilled') { ideas = ov.value.pins; ovPage++; ovDone = forYou ? ovPage > 60 : ov.value.done; }
+    const out = [];
     for (const p of b.pins) { out.push(p); out.push(...ideas.splice(0, 3)); }
     out.push(...ideas);
+    let added = 0;
     for (const p of out) {
       if (seen.has(p.key) || hidden.has(p.key)) continue;
-      seen.add(p.key); grid.add(p, pinCard(p));
+      seen.add(p.key); grid.add(p, pinCard(p)); added++;
     }
-    status.replaceChildren();
-    loading = false;
-    if (!grid.count() && ovDone && luDone) status.replaceChildren(h('p', { class: 'muted center pad' }, query ? `No pins found for "${query}"` : 'Nothing here yet.'));
-    else if (ov.status === 'rejected' && !grid.count()) status.replaceChildren(h('p', { class: 'muted center pad' }, ov.reason.message));
+    if (ov.status === 'rejected') {   // stop asking until the person taps Try again
+      paused = true;
+      status.replaceChildren(h('div', { class: 'pn-retry' }, h('p', { class: 'muted small' }, ov.reason.message + '.'),
+        h('button', { class: 'btn ghost', onclick: () => { paused = false; more(); } }, 'Try again')));
+      return;
+    }
+    empties = added ? 0 : empties + 1;
+    if (empties >= 3) ovDone = true;
+    if (!grid.count() && ovDone && luDone) status.replaceChildren(h('p', { class: 'muted center pad' }, query ? `Nothing found for "${query}"` : 'Nothing here yet.'));
   }
   const io = new IntersectionObserver(e => { if (e[0].isIntersecting) more(); }, { rootMargin: '900px' });
   io.observe(sentinel);
@@ -343,9 +368,9 @@ export async function viewPin(root, cleanups, key) {
       await signUrls([data.image_path, data.profiles?.avatar_path]);
       p = luPin(data);
     } else {
-      const r = await fetch(`https://api.openverse.org/v1/images/${encodeURIComponent(key.slice(3))}/`);
-      if (!r.ok) throw new Error('This pin is not available');
-      p = ovPin(await r.json());
+      const d = await ovGet(`https://api.openverse.org/v1/images/${encodeURIComponent(key.slice(3))}/`);
+      if (!d) throw new Error('This pin is not available');
+      p = ovPin(d);
     }
   } catch (e) { body.replaceChildren(h('p', { class: 'muted center pad' }, e.message)); return; }
   await loadSaved().catch(() => {});
@@ -389,7 +414,7 @@ export async function viewPin(root, cleanups, key) {
     if (ideas.status === 'fulfilled') add(ideas.value.pins);
   } else {
     try {
-      const r = await fetch(`https://api.openverse.org/v1/images/${encodeURIComponent(key.slice(3))}/related/`).then(x => x.json());
+      const r = await ovGet(`https://api.openverse.org/v1/images/${encodeURIComponent(key.slice(3))}/related/`) || {};
       add((r.results || []).filter(t => t.url && t.width && t.height).map(ovPin));
       if (p.title) { const s = await openverseImages(p.title.split(/\s+/).slice(0, 3).join(' '), 1); add(s.pins); }
     } catch {}
