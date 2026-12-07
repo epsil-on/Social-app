@@ -1097,10 +1097,10 @@ body.in-dms .brand-caret{display:none}
 .cat-chips.scroll-x{flex-wrap:nowrap;overflow-x:auto;padding:10px 16px;scrollbar-width:none}
 .cat-chip{padding:8px 14px;border-radius:18px;background:var(--bg2);border:1px solid var(--line);font-weight:600;font-size:14px;white-space:nowrap}
 .cat-chip.on{background:var(--fg);color:var(--bg);border-color:var(--fg)}
-.closet-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:4px 12px 16px}
+.closet-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:4px 12px 16px}
 .closet-grid .span-all{grid-column:1/-1;margin:30px auto}
-.closet-tile{display:flex;flex-direction:column;gap:4px;text-align:left}
-.closet-tile img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:12px;background:var(--bg2)}
+.closet-tile{display:flex;flex-direction:column;gap:4px;text-align:left;min-width:0;width:100%}
+.closet-tile img{display:block;width:100%;height:auto;aspect-ratio:3/4;object-fit:cover;border-radius:12px;background:var(--bg2)}
 .closet-tile-label{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .item-detail-img{width:100%;max-height:50vh;object-fit:contain;border-radius:12px;background:var(--bg2)}
 
