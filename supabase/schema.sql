@@ -1349,3 +1349,13 @@ alter table public.pin_reports enable row level security;
 create policy "own pin reports read" on public.pin_reports for select to authenticated using (reporter_id = auth.uid());
 create policy "report pins as self" on public.pin_reports for insert to authenticated
   with check (reporter_id = auth.uid() and exists (select 1 from pins p where p.id = pin_id and p.owner_id <> auth.uid()));
+-- A deleted pin disappears from every board it was saved to
+create or replace function public.pins_remove_from_boards() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from board_pins where pin_key = 'lu:' || old.id::text;
+  return old;
+end $$;
+revoke execute on function public.pins_remove_from_boards from anon, public, authenticated;
+create trigger pins_remove_from_boards after delete on public.pins for each row execute function public.pins_remove_from_boards();
+create index board_pins_key_idx on public.board_pins (pin_key);
