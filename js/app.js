@@ -5,6 +5,7 @@ import { viewNoteComposer } from './notes.js';
 import { viewCreateMedia } from './create.js';
 import { initCalls, stopCalls } from './calls.js';
 import { viewCallLog } from './calllog.js';
+import { viewPins, viewPin, viewBoard, viewNewPin } from './pins.js';
 import { viewMusic, viewArtist, viewDownloads, viewSavedMusic, viewUploadMusic } from './music.js';
 import { rememberCurrent } from './accounts.js';
 import { viewCloset, viewClosetAll, viewStyleProfile, viewStylistChat } from './closet.js';
@@ -151,7 +152,10 @@ function startGlobalRealtime() {
 
 // ---------- router ----------
 const routes = [
-  [/^#?\/?$/, () => {}, 'home'],
+  [/^#?\/?$/, viewPins, 'home'],
+  [/^#\/pin\/new$/, viewNewPin, 'home'],
+  [/^#\/pin\/((?:ov|lu):[\w-]+)$/, viewPin, 'home'],
+  [/^#\/board\/([\w-]+)$/, viewBoard, 'home'],
   [/^#\/feed$/, viewFeed, 'feed'],
   [/^#\/feed\/(favorites|close|friends)$/, viewFeed, 'feed'],
   [/^#\/reels$/, viewReels, 'inbox'],

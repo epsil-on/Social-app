@@ -1284,3 +1284,5 @@ alter table public.music_reports enable row level security;
 create policy "own music reports read" on public.music_reports for select to authenticated using (reporter_id = auth.uid());
 create policy "report music as self" on public.music_reports for insert to authenticated
   with check (reporter_id = auth.uid() and exists (select 1 from music_tracks t where t.id = track_id and t.owner_id <> auth.uid()));
+
+-- Home (Pinterest-style): pins, boards, saved pins, reports. The SQL applied is the migration "pins_and_boards".

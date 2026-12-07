@@ -1,0 +1,527 @@
+// Home: a Pinterest-style board of ideas. Pins people post on Lumen are mixed with
+// Creative Commons photos from Openverse, saved into boards, and searchable.
+import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy, debounce, avatar, uploadFile, mediaUrl, signUrls, timeAgo } from './core.js';
+
+const TOPICS = [
+  ['', 'For you'], ['fashion', 'Fashion'], ['home decor', 'Home decor'], ['food', 'Food'], ['travel', 'Travel'], ['art', 'Art'],
+  ['nature', 'Nature'], ['architecture', 'Architecture'], ['beauty', 'Beauty'], ['cars', 'Cars'], ['photography', 'Photography'],
+  ['wedding', 'Wedding'], ['diy', 'DIY'], ['fitness', 'Fitness'], ['animals', 'Animals'], ['aesthetic', 'Aesthetic'],
+];
+const FOR_YOU = ['aesthetic', 'interior design', 'street style', 'minimalist', 'sunset', 'architecture', 'food photography', 'travel',
+  'flowers', 'cozy', 'ocean', 'mountains', 'vintage', 'city night', 'coffee', 'garden', 'fashion', 'art', 'cats', 'desert'];
+const PASTELS = ['#efe7dd', '#e3ecef', '#ece3ee', '#e6eee3', '#f1e6e0', '#e2e6f0', '#eeeadf', '#e9e3e3'];
+const pastel = (k) => PASTELS[[...k].reduce((n, c) => n + c.charCodeAt(0), 0) % PASTELS.length];
+const LICENSES = { cc0: 'Public domain (CC0)', pdm: 'Public domain', by: 'CC BY', 'by-sa': 'CC BY-SA', 'by-nc': 'CC BY-NC', 'by-nd': 'CC BY-ND', 'by-nc-sa': 'CC BY-NC-SA', 'by-nc-nd': 'CC BY-NC-ND' };
+
+// ---------- sources ----------
+const ovPin = (t) => ({ key: 'ov:' + t.id, title: t.title || '', creator: t.creator || '', image: t.thumbnail, full: t.url,
+  w: t.width || 3, h: t.height || 4, license: t.license, licenseUrl: t.license_url, landing: t.foreign_landing_url, source: t.source });
+async function openverseImages(q, page) {
+  const qs = new URLSearchParams({ q, page: String(page), page_size: '20', mature: 'false', size: 'large' });
+  const r = await fetch('https://api.openverse.org/v1/images/?' + qs);
+  if (r.status === 401 || r.status === 400) return { pins: [], done: true };
+  if (r.status === 429) throw new Error('Too many requests right now. Try again in a minute');
+  if (!r.ok) throw new Error('Could not load ideas');
+  const d = await r.json();
+  return { pins: (d.results || []).filter(t => t.thumbnail && t.width && t.height).map(ovPin), done: page >= Math.min(d.page_count || 1, 12) };
+}
+const luPin = (p) => ({ key: 'lu:' + p.id, id: p.id, ownerId: p.owner_id, title: p.title || '', description: p.description || '', link: p.link,
+  topic: p.topic, imagePath: p.image_path, w: p.width, h: p.height, color: p.color,
+  creator: p.profiles?.full_name || p.profiles?.username || '', username: p.profiles?.username, avatar: p.profiles?.avatar_path, created_at: p.created_at });
+const PIN_COLS = 'id,owner_id,image_path,width,height,color,title,description,link,topic,created_at,profiles!pins_owner_id_fkey(username,full_name,avatar_path)';
+async function lumenPins({ before = null, q = '', topic = '', owner = null, limit = 12 } = {}) {
+  let query = sb.from('pins').select(PIN_COLS).order('created_at', { ascending: false }).limit(limit);
+  if (before) query = query.lt('created_at', before);
+  if (owner) query = query.eq('owner_id', owner);
+  if (topic) query = query.eq('topic', topic);
+  if (q) { const w = q.replace(/[%,()]/g, ' ').trim(); query = query.or(`title.ilike.%${w}%,description.ilike.%${w}%,topic.ilike.%${w}%`); }
+  const { data, error } = await query;
+  if (error) throw error;
+  await signUrls(data.flatMap(p => [p.image_path, p.profiles?.avatar_path]));
+  return { pins: data.map(luPin), last: data.length ? data[data.length - 1].created_at : null, done: data.length < limit };
+}
+const pinSrc = async (p) => p.imagePath ? mediaUrl(p.imagePath) : p.image;
+
+// ---------- hidden pins and saved state ----------
+const HIDE_KEY = 'lumen.hiddenPins';
+const hidden = new Set((() => { try { return JSON.parse(localStorage.getItem(HIDE_KEY) || '[]'); } catch { return []; } })());
+function hidePin(key) { hidden.add(key); try { localStorage.setItem(HIDE_KEY, JSON.stringify([...hidden].slice(-2000))); } catch {} }
+const savedKeys = new Map();   // pin key -> Set(board ids)
+let savedLoad = null, savedFor = null;
+function loadSaved() {
+  if (savedFor !== state.me.id) { savedLoad = null; savedKeys.clear(); savedFor = state.me.id; }
+  savedLoad = savedLoad || sb.from('board_pins').select('pin_key,board_id,boards!inner(owner_id)').eq('boards.owner_id', state.me.id).limit(10000)
+    .then(({ data }) => { (data || []).forEach(r => { if (!savedKeys.has(r.pin_key)) savedKeys.set(r.pin_key, new Set()); savedKeys.get(r.pin_key).add(r.board_id); }); });
+  return savedLoad;
+}
+const isSaved = (key) => (savedKeys.get(key)?.size || 0) > 0;
+const snapshot = (p) => ({ key: p.key, title: p.title, creator: p.creator, w: p.w, h: p.h, color: p.color || null,
+  ...(p.imagePath ? { imagePath: p.imagePath } : { image: p.image, full: p.full, license: p.license, licenseUrl: p.licenseUrl, landing: p.landing, source: p.source }) });
+
+async function myBoards() {
+  const { data, error } = await sb.from('boards').select('id,name,secret,created_at').eq('owner_id', state.me.id).order('created_at', { ascending: false });
+  if (error) throw error;
+  return data;
+}
+async function createBoard(name, secret = false) {
+  const { data, error } = await sb.from('boards').insert({ name: name.trim(), secret }).select('id,name,secret').single();
+  if (error) throw error.code === '23505' ? new Error('You already have a board with that name') : error;
+  return data;
+}
+
+// Board picker: tap a board to save, tap again to remove. Returns when closed.
+async function saveToBoard(p, onChange) {
+  await loadSaved();
+  let boards;
+  try { boards = await myBoards(); } catch (e) { return fail(e); }
+  const list = h('div', { class: 'pb-list' });
+  const name = h('input', { class: 'input grow', maxlength: 50, placeholder: 'New board name' });
+  const secret = h('input', { type: 'checkbox' });
+  const createBtn = h('button', { class: 'btn primary', type: 'submit' }, 'Create');
+  const form = h('form', { class: 'pb-create' }, h('div', { class: 'row gap' }, name, createBtn), h('label', { class: 'pb-secret muted small' }, secret, icon('lock', 14), 'Keep this board secret'));
+  const draw = () => list.replaceChildren(...(boards.length ? boards.map(b => {
+    const on = savedKeys.get(p.key)?.has(b.id);
+    return h('button', { class: 'pb-item' + (on ? ' on' : ''), onclick: () => toggle(b) },
+      h('span', { class: 'pb-thumb' }, icon('bookmark', 18)), h('span', { class: 'grow' }, b.name, b.secret ? h('span', { class: 'muted' }, icon('lock', 12)) : null),
+      h('span', { class: 'pb-state' }, on ? 'Saved' : 'Save'));
+  }) : [h('p', { class: 'muted small center' }, 'Create your first board to save this pin.')]));
+  async function toggle(b) {
+    const set = savedKeys.get(p.key) || new Set();
+    if (set.has(b.id)) {
+      const { error } = await sb.from('board_pins').delete().eq('board_id', b.id).eq('pin_key', p.key);
+      if (error) return fail(error);
+      set.delete(b.id); toast('Removed from ' + b.name);
+    } else {
+      const { error } = await sb.from('board_pins').insert({ board_id: b.id, pin_key: p.key, pin: snapshot(p) });
+      if (error && error.code !== '23505') return fail(error);
+      set.add(b.id); savedKeys.set(p.key, set); toast('Saved to ' + b.name);
+    }
+    draw(); onChange?.();
+  }
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!name.value.trim()) return;
+    busy(createBtn, true, '...');
+    try { const b = await createBoard(name.value, secret.checked); boards.unshift(b); name.value = ''; secret.checked = false; await toggle(b); }
+    catch (err) { fail(err); }
+    busy(createBtn, false);
+  };
+  draw();
+  modal('Save to board', [list, form]);
+}
+
+function sharePin(p) {
+  const link = location.origin + location.pathname + '#/pin/' + p.key;
+  const acts = [{ label: 'Send in a chat', run: () => shareLink(link, p) }];
+  acts.push({ label: 'Copy link', run: async () => { try { await navigator.clipboard.writeText(link); toast('Link copied'); } catch { toast('Could not copy the link', 'error'); } } });
+  if (navigator.share) acts.push({ label: 'Share to another app', run: () => navigator.share({ title: p.title || 'A pin on Lumen', url: link }).catch(() => {}) });
+  sheet('Share', acts);
+}
+// Pins are not posts, so a chat gets the pin link as a message
+async function shareLink(link, p) {
+  const { data, error } = await sb.from('conversations').select('id,is_group,title,conversation_members(user_id,profiles(username))').limit(50);
+  if (error) return fail(error);
+  const m = modal('Send to', h('div', { class: 'sheet' }, (data || []).map(c => {
+    const others = (c.conversation_members || []).filter(x => x.user_id !== state.me.id).map(x => x.profiles?.username).filter(Boolean);
+    const label = c.is_group ? (c.title || others.join(', ')) : others[0] || 'Chat';
+    return h('button', { class: 'sheet-item', onclick: async () => {
+      m.close();
+      const { error: e2 } = await sb.from('messages').insert({ conversation_id: c.id, body: (p.title ? p.title + '\n' : '') + link });
+      if (e2) fail(e2); else toast('Sent to ' + label);
+    } }, label);
+  })));
+}
+
+function pinMenu(p, card, onRemoved) {
+  const mine = p.ownerId === state.me.id;
+  const acts = [{ label: 'Save to board', run: () => saveToBoard(p) }, { label: 'Share', run: () => sharePin(p) }];
+  if (mine) acts.push({ label: 'Delete pin', danger: true, run: async () => {
+    if (!await confirmDialog('Delete this pin? It will be removed from every board.', 'Delete')) return;
+    const { error } = await sb.from('pins').delete().eq('id', p.id);
+    if (error) return fail(error);
+    sb.storage.from('media').remove([p.imagePath]);
+    card?.remove(); onRemoved?.(); toast('Pin deleted');
+  } });
+  else {
+    acts.push({ label: 'Hide this pin', run: () => { hidePin(p.key); card?.classList.add('gone'); setTimeout(() => card?.remove(), 250); toast('Hidden. You will not see it again'); } });
+    if (p.id) acts.push({ label: 'Report', danger: true, run: () => reportPin(p, card) });
+  }
+  sheet(p.title || 'Pin', acts);
+}
+function reportPin(p, card) {
+  const reasons = [['spam', 'Spam'], ['nudity', 'Nudity or sexual content'], ['violence', 'Violence'], ['hate', 'Hate speech'], ['not_theirs', 'Not their picture'], ['other', 'Something else']];
+  const m = modal('Why are you reporting this pin?', h('div', { class: 'sheet' }, reasons.map(([k, label]) => h('button', { class: 'sheet-item', onclick: async () => {
+    m.close();
+    const { error } = await sb.from('pin_reports').insert({ pin_id: p.id, reason: k });
+    if (error && error.code !== '23505') return fail(error);
+    hidePin(p.key); card?.remove(); toast('Thanks for reporting. This pin is hidden for you.');
+  } }, label))));
+}
+
+// ---------- masonry grid ----------
+function masonry() {
+  const cols = [h('div', { class: 'pm-col' }), h('div', { class: 'pm-col' })];
+  const heights = [0, 0];
+  const el = h('div', { class: 'pm-grid' }, ...cols);
+  return {
+    el,
+    add(p, card) { const i = heights[0] <= heights[1] ? 0 : 1; cols[i].append(card); heights[i] += p.h / p.w + 0.18; },
+    clear() { cols.forEach(c => c.replaceChildren()); heights[0] = heights[1] = 0; },
+    count() { return cols[0].children.length + cols[1].children.length; },
+  };
+}
+
+function pinCard(p) {
+  const img = h('img', { alt: p.title || '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
+  img.onload = () => img.classList.add('in');
+  img.onerror = () => card.remove();
+  pinSrc(p).then(u => { img.src = u || ''; });
+  const saveBtn = h('button', { class: 'pin-save' + (isSaved(p.key) ? ' on' : ''), onclick: (e) => { e.stopPropagation(); saveToBoard(p, () => saveBtn.classList.toggle('on', isSaved(p.key))); } }, isSaved(p.key) ? 'Saved' : 'Save');
+  const paintSave = () => { saveBtn.classList.toggle('on', isSaved(p.key)); saveBtn.textContent = isSaved(p.key) ? 'Saved' : 'Save'; };
+  const card = h('div', { class: 'pin' },
+    h('button', { class: 'pin-img', style: `aspect-ratio:${p.w}/${p.h};background:${p.color || pastel(p.key)}`, 'aria-label': p.title || 'Open pin', onclick: () => go('#/pin/' + p.key) }, img),
+    saveBtn,
+    h('div', { class: 'pin-meta' },
+      p.title ? h('span', { class: 'pin-title' }, p.title) : h('span', { class: 'pin-title muted' }, p.creator ? 'by ' + p.creator : ''),
+      h('button', { class: 'pin-more', 'aria-label': 'More options', onclick: () => pinMenu(p, card) }, icon('more', 18))));
+  loadSaved().then(paintSave).catch(() => {});
+  card._paint = paintSave;
+  return card;
+}
+
+// A feed that keeps loading as you scroll, mixing Lumen pins with Openverse ideas.
+function pinFeed({ query = '', topic = '', cleanups }) {
+  const grid = masonry();
+  const sentinel = h('div', { class: 'mu-sentinel' });
+  const status = h('div');
+  let ovPage = 1, ovDone = false, luBefore = null, luDone = false, loading = false, termIdx = Math.floor(Math.random() * FOR_YOU.length), seen = new Set(), stopped = false;
+  async function more() {
+    if (loading || stopped || (ovDone && luDone)) return;
+    loading = true; status.replaceChildren(h('div', { class: 'spinner' }));
+    const q = query || topic || FOR_YOU[termIdx % FOR_YOU.length];
+    const [ov, lu] = await Promise.allSettled([
+      ovDone ? Promise.resolve({ pins: [], done: true }) : openverseImages(q, ovPage),
+      luDone ? Promise.resolve({ pins: [], done: true }) : lumenPins({ before: luBefore, q: query, topic: query ? '' : topic, limit: 8 }),
+    ]);
+    if (stopped) return;
+    const a = ov.status === 'fulfilled' ? ov.value : { pins: [], done: true };
+    const b = lu.status === 'fulfilled' ? lu.value : { pins: [], done: true, last: luBefore };
+    if (!query && !topic) {   // For you: move to a new idea every page so the feed stays varied
+      termIdx++; ovPage = Math.floor(termIdx / FOR_YOU.length) + 1; ovDone = ovPage > 12;
+    } else { ovPage++; ovDone = a.done; }
+    luBefore = b.last || luBefore; luDone = b.done;
+    // Lumen pins first, then mixed in between the ideas
+    const out = []; const ideas = a.pins.slice();
+    for (const p of b.pins) { out.push(p); out.push(...ideas.splice(0, 3)); }
+    out.push(...ideas);
+    for (const p of out) {
+      if (seen.has(p.key) || hidden.has(p.key)) continue;
+      seen.add(p.key); grid.add(p, pinCard(p));
+    }
+    status.replaceChildren();
+    loading = false;
+    if (!grid.count() && ovDone && luDone) status.replaceChildren(h('p', { class: 'muted center pad' }, query ? `No pins found for "${query}"` : 'Nothing here yet.'));
+    else if (ov.status === 'rejected' && !grid.count()) status.replaceChildren(h('p', { class: 'muted center pad' }, ov.reason.message));
+  }
+  const io = new IntersectionObserver(e => { if (e[0].isIntersecting) more(); }, { rootMargin: '900px' });
+  io.observe(sentinel);
+  const stop = () => { stopped = true; io.disconnect(); };
+  cleanups.push(stop);
+  return { el: h('div', {}, grid.el, status, sentinel), more, stop, grid };
+}
+
+// ---------- home ----------
+export async function viewPins(root, cleanups) {
+  let tab = 'explore', topic = '', feed = null;
+  const input = h('input', { type: 'search', placeholder: 'Search ideas', 'aria-label': 'Search ideas', autocomplete: 'off', enterkeyhint: 'search' });
+  const clearBtn = h('button', { class: 'mu-clear', 'aria-label': 'Clear search', hidden: true }, icon('x', 16));
+  const bar = h('label', { class: 'mu-search pn-search' }, icon('search', 20), input, clearBtn);
+  const tabs = h('div', { class: 'pn-tabs', role: 'tablist' });
+  const chips = h('div', { class: 'mu-genres pn-topics' });
+  const body = h('div', { class: 'pn-body' });
+  const fab = h('button', { class: 'pn-fab', 'aria-label': 'Create a pin', title: 'Create a pin', onclick: () => go('#/pin/new') }, icon('add', 28));
+  root.append(h('div', { class: 'pn' }, bar, tabs, chips, body), fab);
+
+  const drawTabs = () => tabs.replaceChildren(...[['explore', 'For you'], ['saved', 'Saved']].map(([k, label]) =>
+    h('button', { class: 'pn-tab' + (tab === k ? ' on' : ''), role: 'tab', 'aria-selected': String(tab === k), onclick: () => { if (tab !== k) { tab = k; render(); } } }, label)));
+  const drawChips = () => chips.replaceChildren(...TOPICS.map(([q, label]) =>
+    h('button', { class: 'cat-chip' + (topic === q ? ' on' : ''), onclick: () => { if (topic !== q) { topic = q; drawChips(); render(); } } }, label)));
+
+  function render() {
+    feed?.stop(); feed = null;
+    drawTabs();
+    const q = input.value.trim();
+    clearBtn.hidden = !q;
+    chips.hidden = tab !== 'explore' || !!q;
+    tabs.hidden = !!q;
+    if (tab === 'saved' && !q) { body.replaceChildren(boardsView()); return; }
+    feed = pinFeed({ query: q, topic: q ? '' : topic, cleanups });
+    body.replaceChildren(feed.el);
+    feed.more();
+  }
+  input.addEventListener('input', debounce(render, 400));
+  clearBtn.onclick = (e) => { e.preventDefault(); input.value = ''; render(); input.focus(); };
+  // The fab steps aside while scrolling
+  let idle = null;
+  const onScroll = () => { fab.classList.add('away'); clearTimeout(idle); idle = setTimeout(() => fab.classList.remove('away'), 350); };
+  window.addEventListener('scroll', onScroll, { passive: true, capture: true });
+  cleanups.push(() => { window.removeEventListener('scroll', onScroll, { capture: true }); clearTimeout(idle); });
+  drawChips();
+  render();
+}
+
+// Your boards, as collages
+function boardsView() {
+  const wrap = h('div', { class: 'bd-grid' }, h('div', { class: 'spinner' }));
+  (async () => {
+    const { data: boards, error } = await sb.from('boards').select('id,name,secret,created_at,board_pins(pin,created_at)')
+      .eq('owner_id', state.me.id).order('created_at', { ascending: false }).order('created_at', { referencedTable: 'board_pins', ascending: false }).limit(4, { referencedTable: 'board_pins' });
+    if (error) { wrap.replaceChildren(); return fail(error); }
+    const counts = await Promise.all(boards.map(b => sb.from('board_pins').select('pin_key', { count: 'exact', head: true }).eq('board_id', b.id).then(r => r.count || 0)));
+    const mineQ = await sb.from('pins').select('id', { count: 'exact', head: true }).eq('owner_id', state.me.id);
+    await signUrls(boards.flatMap(b => (b.board_pins || []).map(x => x.pin.imagePath).filter(Boolean)));
+    const newCard = h('button', { class: 'bd-card bd-new', onclick: async () => {
+      const name = h('input', { class: 'input', maxlength: 50, placeholder: 'Board name, like "Dream kitchen"' });
+      const secret = h('input', { type: 'checkbox' });
+      const ok = h('button', { class: 'btn primary block', type: 'submit' }, 'Create board');
+      const m = modal('New board', h('form', { class: 'stack', onsubmit: async (e) => {
+        e.preventDefault(); if (!name.value.trim()) return;
+        busy(ok, true);
+        try { const b = await createBoard(name.value, secret.checked); m.close(); go('#/board/' + b.id); } catch (err) { busy(ok, false); fail(err); }
+      } }, name, h('label', { class: 'pb-secret muted small' }, secret, icon('lock', 14), 'Keep this board secret'), ok));
+      setTimeout(() => name.focus(), 50);
+    } }, h('span', { class: 'bd-collage bd-plus' }, icon('add', 34)), h('strong', {}, 'New board'), h('span', { class: 'muted small' }, 'Group your ideas'));
+    const yourPins = h('button', { class: 'bd-card', onclick: () => go('#/board/mine') },
+      h('span', { class: 'bd-collage bd-plus' }, icon('image', 30)), h('strong', {}, 'Your pins'), h('span', { class: 'muted small' }, `${mineQ.count || 0} pin${mineQ.count === 1 ? '' : 's'}`));
+    const cards = await Promise.all(boards.map(async (b, i) => {
+      const pics = (b.board_pins || []).slice(0, 3);
+      const srcs = await Promise.all(pics.map(x => pinSrc(x.pin)));
+      return h('button', { class: 'bd-card', onclick: () => go('#/board/' + b.id) },
+        h('span', { class: 'bd-collage n' + srcs.length }, ...srcs.map(u => h('img', { src: u, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }))),
+        h('strong', {}, b.name, b.secret ? h('span', { class: 'bd-lock' }, icon('lock', 13)) : null),
+        h('span', { class: 'muted small' }, `${counts[i]} pin${counts[i] === 1 ? '' : 's'}`));
+    }));
+    wrap.replaceChildren(newCard, yourPins, ...cards);
+  })();
+  return wrap;
+}
+
+// ---------- one pin ----------
+export async function viewPin(root, cleanups, key) {
+  const body = h('div', { class: 'pd' }, h('div', { class: 'spinner' }));
+  root.append(body);
+  let p;
+  try {
+    if (key.startsWith('lu:')) {
+      const { data, error } = await sb.from('pins').select(PIN_COLS).eq('id', key.slice(3)).maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('This pin is not available');
+      await signUrls([data.image_path, data.profiles?.avatar_path]);
+      p = luPin(data);
+    } else {
+      const r = await fetch(`https://api.openverse.org/v1/images/${encodeURIComponent(key.slice(3))}/`);
+      if (!r.ok) throw new Error('This pin is not available');
+      p = ovPin(await r.json());
+    }
+  } catch (e) { body.replaceChildren(h('p', { class: 'muted center pad' }, e.message)); return; }
+  await loadSaved().catch(() => {});
+
+  const img = h('img', { alt: p.title || '', referrerpolicy: 'no-referrer' });
+  img.onload = () => img.classList.add('in');
+  pinSrc(p).then(u => { img.src = p.full || u; img.onerror = () => { if (img.src !== u) img.src = u; }; });
+  const saveBtn = h('button', { class: 'pd-save' });
+  const paint = () => { const on = isSaved(p.key); saveBtn.classList.toggle('on', on); saveBtn.textContent = on ? 'Saved' : 'Save'; };
+  saveBtn.onclick = () => saveToBoard(p, paint);
+  paint();
+  const credit = p.id
+    ? h('a', { class: 'pd-who', href: '#/u/' + p.username }, avatar(p.avatar, 40), h('span', {}, h('strong', {}, p.creator), h('span', { class: 'muted small' }, timeAgo(p.created_at))))
+    : h('div', { class: 'pd-who' }, h('span', { class: 'pd-src' }, icon('image', 20)), h('span', {},
+        h('strong', {}, p.creator || 'Unknown photographer'),
+        h('span', { class: 'muted small' }, (LICENSES[p.license] || 'Creative Commons') + ' · from ' + (p.source || 'the web'))));
+  const like = h('div', {});
+  body.replaceChildren(
+    h('div', { class: 'pd-media', style: `aspect-ratio:${p.w}/${p.h};background:${p.color || pastel(p.key)}` }, img,
+      h('button', { class: 'pd-back', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/') }, icon('back', 24))),
+    h('div', { class: 'pd-actions' },
+      h('button', { class: 'icon-btn', 'aria-label': 'Share', onclick: () => sharePin(p) }, icon('send', 24)),
+      h('button', { class: 'icon-btn', 'aria-label': 'More options', onclick: () => pinMenu(p, null, () => go('#/')) }, icon('more', 24)),
+      h('span', { class: 'grow' }),
+      p.link ? h('a', { class: 'pd-visit', href: p.link, target: '_blank', rel: 'noopener nofollow' }, 'Visit') : null,
+      !p.id && p.landing ? h('a', { class: 'pd-visit', href: p.landing, target: '_blank', rel: 'noopener nofollow' }, 'Source') : null,
+      saveBtn),
+    p.title ? h('h1', { class: 'pd-title' }, p.title) : null,
+    p.description ? h('p', { class: 'pd-desc' }, p.description) : null,
+    credit,
+    !p.id && p.licenseUrl ? h('a', { class: 'muted small pd-lic', href: p.licenseUrl, target: '_blank', rel: 'noopener' }, 'View license') : null,
+    h('h3', { class: 'pd-more' }, 'More like this'), like);
+
+  // More like this: related pictures, plus Lumen pins on the same topic
+  const grid = masonry(); like.append(grid.el);
+  const seen = new Set([p.key]);
+  const add = (list) => list.forEach(x => { if (!seen.has(x.key) && !hidden.has(x.key)) { seen.add(x.key); grid.add(x, pinCard(x)); } });
+  if (p.id) {
+    const [mine, ideas] = await Promise.allSettled([lumenPins({ topic: p.topic || '', limit: 10 }), openverseImages(p.topic || p.title || 'aesthetic', 1)]);
+    if (mine.status === 'fulfilled') add(mine.value.pins);
+    if (ideas.status === 'fulfilled') add(ideas.value.pins);
+  } else {
+    try {
+      const r = await fetch(`https://api.openverse.org/v1/images/${encodeURIComponent(key.slice(3))}/related/`).then(x => x.json());
+      add((r.results || []).filter(t => t.thumbnail && t.width && t.height).map(ovPin));
+      if (p.title) { const s = await openverseImages(p.title.split(/\s+/).slice(0, 3).join(' '), 1); add(s.pins); }
+    } catch {}
+  }
+  if (!grid.count()) like.append(h('p', { class: 'muted small' }, 'Nothing similar yet.'));
+}
+
+// ---------- a board ----------
+export async function viewBoard(root, cleanups, id) {
+  const head = h('div', { class: 'bd-head' });
+  const grid = masonry();
+  const status = h('div', {}, h('div', { class: 'spinner' }));
+  root.append(h('header', { class: 'page-head mu-head' },
+    h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/') }, icon('back', 26)), h('span', { class: 'grow' })), head, h('div', { class: 'pn' }, grid.el, status));
+  await loadSaved().catch(() => {});
+  if (id === 'mine') {
+    head.replaceChildren(h('h1', {}, 'Your pins'), h('p', { class: 'muted small' }, 'Pins you created'));
+    let before = null, done = false, loading = false;
+    const sentinel = h('div', { class: 'mu-sentinel' }); status.after(sentinel);
+    const more = async () => {
+      if (loading || done) return; loading = true;
+      try {
+        const r = await lumenPins({ owner: state.me.id, before, limit: 20 });
+        before = r.last; done = r.done; r.pins.forEach(p => grid.add(p, pinCard(p)));
+      } catch (e) { fail(e); done = true; }
+      status.replaceChildren(); loading = false;
+      if (!grid.count()) status.replaceChildren(h('div', { class: 'pick-empty' }, icon('image', 38), h('strong', {}, 'No pins yet'),
+        h('button', { class: 'btn primary', onclick: () => go('#/pin/new') }, 'Create a pin')));
+    };
+    const io = new IntersectionObserver(e => { if (e[0].isIntersecting) more(); }, { rootMargin: '700px' });
+    io.observe(sentinel); cleanups.push(() => io.disconnect());
+    more();
+    return;
+  }
+  const [{ data: b, error }, { data: items, error: e2 }] = await Promise.all([
+    sb.from('boards').select('*,profiles!boards_owner_id_fkey(username)').eq('id', id).maybeSingle(),
+    sb.from('board_pins').select('pin_key,pin,created_at').eq('board_id', id).order('created_at', { ascending: false }).limit(1000),
+  ]);
+  if (error || e2) { status.replaceChildren(); return fail(error || e2); }
+  if (!b) { status.replaceChildren(h('p', { class: 'muted center pad' }, 'This board is not available.')); return; }
+  const mine = b.owner_id === state.me.id;
+  await signUrls(items.map(x => x.pin.imagePath).filter(Boolean));
+  const countEl = h('span', { class: 'muted small' });
+  const setCount = () => { const n = grid.count(); countEl.textContent = `${n} pin${n === 1 ? '' : 's'}`; };
+  head.replaceChildren(
+    h('h1', {}, b.name, b.secret ? h('span', { class: 'bd-lock' }, icon('lock', 18)) : null),
+    b.description ? h('p', { class: 'muted' }, b.description) : null,
+    h('div', { class: 'row gap-s bd-sub' }, mine ? null : h('a', { href: '#/u/' + b.profiles?.username, class: 'small strong' }, '@' + b.profiles?.username), countEl,
+      mine ? h('button', { class: 'icon-btn', 'aria-label': 'Board settings', onclick: () => editBoard(b) }, icon('more', 20)) : null));
+  items.forEach(x => {
+    const p = { ...x.pin, key: x.pin_key };
+    const card = pinCard(p);
+    if (mine) {   // in your own board, the more menu removes it from this board
+      card.querySelector('.pin-more').onclick = () => sheet(p.title || 'Pin', [
+        { label: 'Open', run: () => go('#/pin/' + p.key) },
+        { label: 'Remove from this board', danger: true, run: async () => {
+          const { error: er } = await sb.from('board_pins').delete().eq('board_id', b.id).eq('pin_key', p.key);
+          if (er) return fail(er);
+          savedKeys.get(p.key)?.delete(b.id); card.remove(); setCount();
+        } }]);
+    }
+    grid.add(p, card);
+  });
+  setCount();
+  status.replaceChildren(grid.count() ? '' : h('div', { class: 'pick-empty' }, icon('bookmark', 38), h('strong', {}, 'No pins yet'),
+    h('p', { class: 'muted small' }, 'Tap Save on any pin to add it here.')));
+
+  function editBoard(b) {
+    const name = h('input', { class: 'input', maxlength: 50, value: b.name });
+    const desc = h('textarea', { rows: 2, maxlength: 300, placeholder: 'Description (optional)' }); desc.value = b.description || '';
+    const secret = h('input', { type: 'checkbox', class: 'switch' }); secret.checked = b.secret;
+    const save = h('button', { class: 'btn primary block', type: 'submit' }, 'Save');
+    const del = h('button', { class: 'btn danger block', type: 'button' }, 'Delete board');
+    const m = modal('Edit board', h('form', { class: 'stack', onsubmit: async (e) => {
+      e.preventDefault(); busy(save, true);
+      const { error: er } = await sb.from('boards').update({ name: name.value.trim(), description: desc.value.trim() || null, secret: secret.checked }).eq('id', b.id);
+      busy(save, false);
+      if (er) return fail(er.code === '23505' ? new Error('You already have a board with that name') : er);
+      m.close(); location.reload();
+    } }, name, desc, h('label', { class: 'rs-row' }, h('span', { class: 'grow' }, h('strong', {}, 'Secret board'), h('div', { class: 'muted small' }, 'Only you can see it')), secret), save, del));
+    del.onclick = async () => {
+      m.close();
+      if (!await confirmDialog(`Delete "${b.name}"? The pins stay on Lumen, only this board goes.`, 'Delete')) return;
+      const { error: er } = await sb.from('boards').delete().eq('id', b.id);
+      if (er) return fail(er);
+      savedLoad = null; toast('Board deleted'); go('#/');
+    };
+  }
+}
+
+// ---------- create a pin ----------
+export function viewNewPin(root) {
+  let file = null, dims = null, color = null;
+  const preview = h('img', { alt: '', hidden: true });
+  const fileIn = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  const pick = h('button', { class: 'np-pick', type: 'button', onclick: () => fileIn.click() }, preview,
+    h('span', { class: 'np-hint' }, icon('image', 30), h('strong', {}, 'Choose a picture'), h('span', { class: 'muted small' }, 'JPG, PNG, WEBP or GIF')));
+  const title = h('input', { class: 'input', maxlength: 100, placeholder: 'Add a title' });
+  const desc = h('textarea', { rows: 3, maxlength: 500, placeholder: 'Tell everyone what your pin is about' });
+  const link = h('input', { class: 'input', type: 'url', maxlength: 500, placeholder: 'Add a link (optional)' });
+  let topic = '';
+  const topics = h('div', { class: 'mu-genres np-topics' });
+  const drawTopics = () => topics.replaceChildren(...TOPICS.slice(1).map(([q, label]) =>
+    h('button', { type: 'button', class: 'cat-chip' + (topic === q ? ' on' : ''), onclick: () => { topic = topic === q ? '' : q; drawTopics(); } }, label)));
+  drawTopics();
+  const board = h('select', { class: 'input' }, h('option', { value: '' }, 'Save to a board (optional)'));
+  myBoards().then(bs => bs.forEach(b => board.append(h('option', { value: b.id }, b.name + (b.secret ? ' (secret)' : ''))))).catch(() => {});
+  const publish = h('button', { class: 'btn primary block', type: 'submit' }, 'Publish');
+  const form = h('form', { class: 'np' }, pick, fileIn, title, desc, link, h('div', { class: 'np-label muted small' }, 'Topic'), topics, board, publish);
+  root.append(h('header', { class: 'page-head mu-head' },
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back', onclick: () => history.length > 1 ? history.back() : go('#/') }, icon('back', 26)),
+    h('strong', { class: 'grow center' }, 'Create a pin'), h('span', { style: 'width:40px' })), h('div', { class: 'music' }, form));
+
+  fileIn.onchange = () => {
+    const f = fileIn.files[0]; if (!f) return;
+    if (!f.type.startsWith('image/')) return toast('Choose a picture', 'error');
+    file = f;
+    const url = URL.createObjectURL(f);
+    const probe = new Image();
+    probe.onload = () => {
+      dims = { w: probe.naturalWidth, h: probe.naturalHeight };
+      try {   // average colour for the placeholder while the pin loads
+        const c = document.createElement('canvas'); c.width = c.height = 8;
+        const g = c.getContext('2d'); g.drawImage(probe, 0, 0, 8, 8);
+        const d = g.getImageData(0, 0, 8, 8).data; let r = 0, gg = 0, bb = 0;
+        for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; bb += d[i + 2]; }
+        const n = d.length / 4; color = '#' + [r, gg, bb].map(v => Math.round(v / n).toString(16).padStart(2, '0')).join('');
+      } catch { color = null; }
+      preview.src = url; preview.hidden = false; pick.classList.add('on');
+      pick.style.aspectRatio = `${dims.w}/${dims.h}`;
+    };
+    probe.onerror = () => toast('Could not read this picture', 'error');
+    probe.src = url;
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!file || !dims) return toast('Choose a picture first', 'error');
+    let l = link.value.trim();
+    if (l && !/^https?:\/\//i.test(l)) l = 'https://' + l;
+    busy(publish, true, 'Publishing...');
+    let path = null;
+    try {
+      path = await uploadFile(file);
+      const { data, error } = await sb.from('pins').insert({ image_path: path, width: dims.w, height: dims.h, color,
+        title: title.value.trim() || null, description: desc.value.trim() || null, link: l || null, topic: topic || null }).select('id').single();
+      if (error) throw error;
+      if (board.value) {
+        const p = { key: 'lu:' + data.id, title: title.value.trim(), creator: state.me.full_name || state.me.username, w: dims.w, h: dims.h, color, imagePath: path };
+        await sb.from('board_pins').insert({ board_id: board.value, pin_key: p.key, pin: snapshot(p) });
+        savedLoad = null;
+      }
+      toast('Your pin is live');
+      go('#/pin/lu:' + data.id);
+    } catch (err) {
+      if (path) sb.storage.from('media').remove([path]);
+      busy(publish, false); fail(err);
+    }
+  };
+}
