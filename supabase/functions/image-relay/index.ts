@@ -5,12 +5,19 @@ const CORS = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
+import { createClient } from 'npm:@supabase/supabase-js@2';
 const ALLOWED = new Set(['cdn.stocksnap.io', 'images.rawpixel.com']);
 const MAX = 15 * 1024 * 1024;
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: CORS });
+  // Only people signed in to Lumen may use the relay
+  const auth = req.headers.get('Authorization') || '';
+  if (!auth.startsWith('Bearer ')) return new Response('Sign in first', { status: 401, headers: CORS });
+  const client = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: auth } } });
+  const { data: { user } } = await client.auth.getUser();
+  if (!user) return new Response('Sign in first', { status: 401, headers: CORS });
   let url: URL;
   try { url = new URL((await req.json()).url); } catch { return new Response('Bad request', { status: 400, headers: CORS }); }
   if (url.protocol !== 'https:' || !ALLOWED.has(url.hostname)) return new Response('This site is not allowed', { status: 403, headers: CORS });
