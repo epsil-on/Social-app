@@ -43,7 +43,7 @@ export function h(tag, props, ...kids) {
 }
 
 const P = {
-  home: '<path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1z"/>',
+  home: '<path d="M2.5 11.2 12 3.6l9.5 7.6"/><path d="M5 10.8V20h5v-4.3a2 2 0 0 1 4 0V20h5v-9.2"/>',
   reels: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M3 8h18M8 3l3 5M14 3l3 5"/><path d="m10 12 5 3-5 3z"/>',
   plus: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="M12 8v8M8 12h8"/>',
   send: '<path d="M22 3 11 14"/><path d="M22 3 15 21l-4-7-7-4z"/>',
