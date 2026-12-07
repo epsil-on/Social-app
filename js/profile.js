@@ -1,4 +1,5 @@
 // Profile, edit profile, followers, search, notifications, settings, period tracker.
+import { push } from './push.js';
 import { userPins } from './pins.js';
 import { userMusic } from './music.js';
 import { sb, state, h, icon, go, toast, fail, modal, sheet, confirmDialog, busy, timeAgo, debounce,
@@ -502,6 +503,21 @@ export async function viewSettings(root) {
         h('div', { class: 'msg mine' }, h('div', { class: 'bubble' }, 'Yes, see you at eight.')))));
   }
   drawPreview();
+  // Phone notifications for this device
+  function pushToggle() {
+    const sw = h('input', { type: 'checkbox', class: 'switch', disabled: !push.supported() });
+    const note = h('div', { class: 'muted small' }, push.supported() ? 'Messages, calls, likes and follows, even when Lumen is closed. Locked chats only say "New message".' : 'This browser cannot show notifications.');
+    push.enabled().then(on => { sw.checked = on; }).catch(() => {});
+    sw.onchange = async () => {
+      sw.disabled = true;
+      try {
+        if (sw.checked) { await push.enable(); toast('Notifications are on for this device'); }
+        else { await push.disable(); toast('Notifications are off for this device'); }
+      } catch (e) { sw.checked = false; toast(e.message, 'error'); }
+      sw.disabled = false;
+    };
+    return h('label', { class: 'setting' }, h('div', { class: 'grow' }, h('div', {}, 'Phone notifications'), note), sw);
+  }
   const link = (label, fn, danger) => h('button', { class: 'setting link' + (danger ? ' danger-text' : ''), onclick: fn }, h('span', { class: 'grow' }, label), icon('back', 18, 'flip'));
 
   let permState = 'Notification' in window ? Notification.permission : 'unsupported';
@@ -523,6 +539,7 @@ export async function viewSettings(root) {
     h('div', { class: 'group' },
       toggle('Private account', 'Only approved followers see your posts, reels, stories and notes.', 'is_private'),
       toggle('Ghost mode', 'Watch stories without appearing in viewer lists, and read messages without sending "Seen".', 'ghost_mode'),
+      pushToggle(),
       link('Saved', () => go('#/saved')),
       link('Close friends', () => manageCloseFriends()),
       link('Locked chats PIN', () => setPinDialog(false)),

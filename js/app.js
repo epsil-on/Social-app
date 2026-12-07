@@ -6,6 +6,7 @@ import { viewCreateMedia } from './create.js';
 import { initCalls, stopCalls } from './calls.js';
 import { viewCallLog } from './calllog.js';
 import { player } from './player.js';
+import { push } from './push.js';
 import { viewPins, viewPin, viewBoard, viewNewPin } from './pins.js';
 import { viewMusic, viewArtist, viewDownloads, viewSavedMusic, viewUploadMusic } from './music.js';
 import { rememberCurrent } from './accounts.js';
@@ -243,6 +244,7 @@ async function onSession(session) {
     buildShell();
     startGlobalRealtime();
     initCalls();
+    push.sync();
     refreshBadges();
     render();
   } catch (e) { booted = null; fail(e); await sb.auth.signOut(); }
@@ -285,5 +287,6 @@ document.addEventListener('visibilitychange', () => {
 });
 
 if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.go) location.hash = e.data.go; });
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 }

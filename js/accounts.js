@@ -1,4 +1,5 @@
 // Several accounts on one device: saved sessions, switching, adding, logging out.
+import { push } from './push.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, APP_NAME } from './config.js';
 import { sb, state, h, icon, toast, fail, busy, avatar, signUrls, debounce } from './core.js';
@@ -20,6 +21,7 @@ export async function rememberCurrent() {
 function forget(id) { store(load().filter(a => a.id !== id)); }
 
 async function activate(acc) {
+  await push.detach();   // this phone stops getting the previous account's notifications
   const { error } = await sb.auth.setSession({ access_token: acc.access_token, refresh_token: acc.refresh_token });
   if (error) {
     forget(acc.id);
@@ -42,6 +44,7 @@ export async function switchTo(id) {
 export async function logoutCurrent() {
   const id = state.me?.id;
   forget(id);
+  await push.detach();
   await sb.auth.signOut({ scope: 'local' }).catch(() => {});
   const next = load()[0];
   if (next) { if (!(await activate(next))) location.reload(); }

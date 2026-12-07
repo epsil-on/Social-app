@@ -357,6 +357,9 @@ body.has-mini .reels-fab,body.has-mini .pn-fab{bottom:calc(var(--nav-h) + env(sa
 .pf-music{padding:8px 12px 20px}
 .mu-tracks.ranked{counter-reset:rank}
 .mu-tracks.ranked .mu-track::before{counter-increment:rank;content:counter(rank);width:18px;text-align:center;font-weight:700;color:var(--muted);flex:none}
+.push-invite{display:flex;align-items:center;gap:10px;margin:8px 12px;padding:12px 10px 12px 14px;border-radius:16px;background:var(--bg2);border:1px solid var(--line)}
+.push-invite .grow{display:flex;flex-direction:column;gap:2px;min-width:0}
+.push-invite-ic{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--fg);color:var(--bg);flex:none}
 .reels-fab{position:fixed;z-index:25;right:max(18px,calc((100vw - 520px) / 2 + 18px));bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 18px);width:48px;height:48px;border-radius:50%;display:grid;place-items:center;color:#111;background:#f2f2f2;box-shadow:0 4px 14px rgba(0,0,0,.12);transition:transform .35s cubic-bezier(.2,.8,.2,1),opacity .3s;animation:fabIn .35s cubic-bezier(.2,.8,.2,1)}
 .reels-fab .ic{margin-left:2px}
 .reels-fab:active{transform:scale(.92)}

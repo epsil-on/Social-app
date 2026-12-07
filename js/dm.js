@@ -5,6 +5,7 @@ import { loadNotes } from './notes.js';
 import { startCall, callLabel } from './calls.js';
 import { unseenMissedCount } from './calllog.js';
 import { pinShareCard } from './pins.js';
+import { push } from './push.js';
 import { trackShareCard } from './music.js';
 import { refreshBadges } from './app.js';
 
@@ -140,6 +141,18 @@ export async function viewInbox(root, cleanups, locked = false) {
     window.addEventListener('scroll', onScroll, { passive: true, capture: true });
     cleanups.push(() => { window.removeEventListener('scroll', onScroll, { capture: true }); clearTimeout(idle); });
   }
+  let invite = null;
+  if (!locked && push.supported() && push.permission() === 'default' && !localStorage.getItem('lumen.pushAsked')) {
+    const card = invite = h('div', { class: 'push-invite' },
+      h('span', { class: 'push-invite-ic' }, icon('bell', 20)),
+      h('span', { class: 'grow' }, h('strong', {}, 'Never miss a message'), h('span', { class: 'muted small' }, 'Get notified about messages and calls, even when Lumen is closed.')),
+      h('button', { class: 'btn primary small', onclick: async () => {
+        localStorage.setItem('lumen.pushAsked', '1');
+        try { await push.enable(); toast('Notifications are on'); } catch (e) { toast(e.message, 'error'); }
+        card.remove();
+      } }, 'Turn on'),
+      h('button', { class: 'icon-btn', 'aria-label': 'Not now', onclick: () => { localStorage.setItem('lumen.pushAsked', '1'); card.remove(); } }, icon('x', 18)));
+  }
   const callsBadge = h('span', { class: 'badge-dot calls-badge', hidden: true });
   const callsBtn = h('button', { class: 'icon-btn calls-btn', 'aria-label': 'Call log', title: 'Calls', onclick: () => go('#/calls') }, icon('phone', 23), callsBadge);
   if (!locked) unseenMissedCount().then(n => { if (n) { callsBadge.textContent = n > 9 ? '9+' : String(n); callsBadge.hidden = false; callsBtn.setAttribute('aria-label', `Call log, ${n} missed`); } }).catch(() => {});
@@ -170,6 +183,7 @@ export async function viewInbox(root, cleanups, locked = false) {
   const tabs = h('div', { class: 'tabs' });
   const list = h('div', { class: 'conv-list' }, h('div', { class: 'spinner' }));
   root.append(tabs, list);
+  if (invite) tabs.before(invite);
 
   function draw() {
     const base = convs.filter(c => c.is_locked === locked);

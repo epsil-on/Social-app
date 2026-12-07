@@ -1,7 +1,7 @@
 // App-shell cache: the interface opens offline; data always comes live from Supabase.
-const CACHE = 'lumen-shell-v21';
+const CACHE = 'lumen-shell-v22';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './js/app.js', './js/core.js', './js/feed.js',
-  './js/dm.js', './js/profile.js', './js/create.js', './js/notes.js', './js/calls.js', './js/calllog.js', './js/music.js', './js/pins.js', './js/player.js', './js/accounts.js', './js/closet.js', './js/config.js', './icons/icon.svg', './icons/icon-192.png'];
+  './js/dm.js', './js/profile.js', './js/create.js', './js/notes.js', './js/calls.js', './js/calllog.js', './js/music.js', './js/pins.js', './js/player.js', './js/push.js', './js/accounts.js', './js/closet.js', './js/config.js', './icons/icon.svg', './icons/icon-192.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -17,4 +17,29 @@ self.addEventListener('fetch', e => {
     if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
     return res;
   }).catch(() => caches.match(e.request).then(r => r || caches.match('./index.html'))));
+});
+
+// ---------- phone notifications ----------
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'Lumen', body: e.data ? e.data.text() : '' }; }
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    // The app is open and in front: it already shows this live, so stay quiet (calls ring inside the app too)
+    if (wins.some(w => w.focused && w.visibilityState === 'visible')) return;
+    await self.registration.showNotification(d.title || 'Lumen', {
+      body: d.body || '', tag: d.tag, renotify: !!d.tag, icon: './icons/icon-192.png', badge: './icons/icon-192.png',
+      data: { url: d.url || '#/' }, requireInteraction: !!d.call, vibrate: d.call ? [400, 200, 400, 200, 400] : [120],
+    });
+  })());
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const target = new URL('./' + (e.notification.data?.url || '#/'), self.registration.scope).href;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const w = wins.find(x => x.url.startsWith(self.registration.scope));
+    if (w) { await w.focus(); return w.navigate ? w.navigate(target).catch(() => w.postMessage({ go: e.notification.data?.url })) : null; }
+    return self.clients.openWindow(target);
+  })());
 });

@@ -1369,3 +1369,53 @@ alter table public.messages add constraint messages_has_content
 grant insert (share) on public.messages to authenticated;
 grant select (share) on public.messages to authenticated;
 -- get_inbox now also returns last_share (the kind of the last shared item) for the preview line
+
+-- Phone notifications (Web Push). The VAPID private key and the trigger secret live in Supabase Vault
+-- (created with vault.create_secret, values not stored in this repository).
+create extension if not exists pg_net with schema extensions;
+create table public.push_subscriptions (
+  endpoint text primary key check (char_length(endpoint) < 1000 and endpoint ~ '^https://'),
+  user_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  p256dh text not null check (char_length(p256dh) < 200),
+  auth text not null check (char_length(auth) < 100),
+  created_at timestamptz not null default now()
+);
+create index push_subscriptions_user_idx on public.push_subscriptions (user_id);
+alter table public.push_subscriptions enable row level security;
+create policy "own push subscriptions" on public.push_subscriptions for select to authenticated using (user_id = (select auth.uid()));
+create policy "add own push subscription" on public.push_subscriptions for insert to authenticated with check (user_id = (select auth.uid()));
+create policy "update own push subscription" on public.push_subscriptions for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy "remove own push subscription" on public.push_subscriptions for delete to authenticated using (user_id = (select auth.uid()));
+-- select vault.create_secret('<vapid private key>', 'vapid_private');
+-- select vault.create_secret('<vapid public key>', 'vapid_public');
+-- select vault.create_secret('<random secret>', 'push_hook_secret');
+create or replace function public.push_config() returns jsonb
+language sql stable security definer set search_path = public, vault as $$
+  select jsonb_object_agg(name, decrypted_secret) from vault.decrypted_secrets
+  where name in ('vapid_private','vapid_public','push_hook_secret');
+$$;
+revoke execute on function public.push_config from public, anon, authenticated;
+grant execute on function public.push_config to service_role;
+create or replace function public.push_dispatch() returns trigger
+language plpgsql security definer set search_path = public, vault, extensions as $$
+declare v_secret text;
+begin
+  if tg_table_name = 'calls' and new.status <> 'ringing' then return new; end if;
+  if tg_table_name = 'messages' and new.call_id is not null then return new; end if;
+  select decrypted_secret into v_secret from vault.decrypted_secrets where name = 'push_hook_secret';
+  perform net.http_post(
+    url := 'https://ssurgdkdkefpqqvbbnxd.supabase.co/functions/v1/push',
+    body := jsonb_build_object('kind', tg_table_name, 'id', new.id),
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-hook-secret', v_secret),
+    timeout_milliseconds := 5000);
+  return new;
+exception when others then
+  return new;
+end $$;
+revoke execute on function public.push_dispatch from public, anon, authenticated;
+create trigger messages_push after insert on public.messages for each row execute function public.push_dispatch();
+create trigger notifications_push after insert on public.notifications for each row execute function public.push_dispatch();
+create trigger calls_push after insert on public.calls for each row execute function public.push_dispatch();
+
+-- Speed: every policy reads auth.uid() once per query ((select auth.uid())), and foreign keys have indexes
+-- (migrations "rls_uid_initplan" and "index_foreign_keys").
