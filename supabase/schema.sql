@@ -1285,4 +1285,67 @@ create policy "own music reports read" on public.music_reports for select to aut
 create policy "report music as self" on public.music_reports for insert to authenticated
   with check (reporter_id = auth.uid() and exists (select 1 from music_tracks t where t.id = track_id and t.owner_id <> auth.uid()));
 
--- Home (Pinterest-style): pins, boards, saved pins, reports. The SQL applied is the migration "pins_and_boards".
+-- Home (Pinterest-style): pins, boards, saved pins, reports
+create table public.pins (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  image_path text not null,
+  width int not null check (width between 1 and 20000),
+  height int not null check (height between 1 and 20000),
+  color text check (color ~ '^#[0-9a-fA-F]{6}$'),
+  title text check (char_length(title) <= 100),
+  description text check (char_length(description) <= 500),
+  link text check (link is null or (char_length(link) <= 500 and link ~* '^https?://')),
+  topic text check (topic is null or char_length(topic) <= 30),
+  created_at timestamptz not null default now(),
+  check (split_part(image_path, '/', 1) = owner_id::text)
+);
+create index pins_created_idx on public.pins (created_at desc);
+create index pins_owner_idx on public.pins (owner_id, created_at desc);
+alter table public.pins enable row level security;
+create policy "pins visible" on public.pins for select to authenticated using (public.can_view(owner_id));
+create policy "create own pins" on public.pins for insert to authenticated with check (owner_id = auth.uid());
+create policy "edit own pins" on public.pins for update to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+create policy "delete own pins" on public.pins for delete to authenticated using (owner_id = auth.uid());
+create table public.boards (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  name text not null check (char_length(btrim(name)) between 1 and 50),
+  description text check (char_length(description) <= 300),
+  secret boolean not null default false,
+  created_at timestamptz not null default now(),
+  unique (owner_id, name)
+);
+alter table public.boards enable row level security;
+create policy "boards visible" on public.boards for select to authenticated
+  using (owner_id = auth.uid() or (not secret and public.can_view(owner_id)));
+create policy "create own boards" on public.boards for insert to authenticated with check (owner_id = auth.uid());
+create policy "edit own boards" on public.boards for update to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+create policy "delete own boards" on public.boards for delete to authenticated using (owner_id = auth.uid());
+create table public.board_pins (
+  board_id uuid not null references public.boards on delete cascade,
+  pin_key text not null check (char_length(pin_key) between 3 and 200),
+  pin jsonb not null check (pg_column_size(pin) < 4000),
+  created_at timestamptz not null default now(),
+  primary key (board_id, pin_key)
+);
+create index board_pins_board_idx on public.board_pins (board_id, created_at desc);
+alter table public.board_pins enable row level security;
+create policy "board pins visible" on public.board_pins for select to authenticated
+  using (exists (select 1 from boards b where b.id = board_id));
+create policy "save to own board" on public.board_pins for insert to authenticated
+  with check (exists (select 1 from boards b where b.id = board_id and b.owner_id = auth.uid()));
+create policy "remove from own board" on public.board_pins for delete to authenticated
+  using (exists (select 1 from boards b where b.id = board_id and b.owner_id = auth.uid()));
+create table public.pin_reports (
+  id uuid primary key default gen_random_uuid(),
+  reporter_id uuid not null default auth.uid() references public.profiles on delete cascade,
+  pin_id uuid not null references public.pins on delete cascade,
+  reason text not null check (reason in ('spam','nudity','violence','hate','not_theirs','other')),
+  created_at timestamptz not null default now(),
+  unique (reporter_id, pin_id)
+);
+alter table public.pin_reports enable row level security;
+create policy "own pin reports read" on public.pin_reports for select to authenticated using (reporter_id = auth.uid());
+create policy "report pins as self" on public.pin_reports for insert to authenticated
+  with check (reporter_id = auth.uid() and exists (select 1 from pins p where p.id = pin_id and p.owner_id <> auth.uid()));
