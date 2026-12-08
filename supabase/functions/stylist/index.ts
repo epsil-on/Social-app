@@ -18,7 +18,7 @@ const MAX_CHAT_PER_DAY = 60;
 // GEMINI_API_KEY (free from Google AI Studio) is used first; ANTHROPIC_API_KEY also works.
 // Flash-Lite comes first: on the free tier it answers in about 2 seconds, while the bigger model
 // is often overloaded. A busy or missing model is skipped at once.
-type Part = { text: string } | { image: string };            // image = URL to fetch
+type Part = { text: string } | { image: string } | { inline: { mime: string; data: string } };   // image = URL to fetch
 type Turn = { role: 'user' | 'assistant'; parts: Part[] };
 const GEMINI_MODELS = (Deno.env.get('GEMINI_MODEL') || 'gemini-flash-lite-latest,gemini-flash-latest,gemini-2.5-flash-lite').split(',');
 const GEMINI_TIMEOUT_MS = 20000;   // a stuck model is skipped so the user never waits minutes
@@ -45,6 +45,7 @@ async function gemini(key: string, system: string, turns: Turn[], maxTokens: num
   const contents = await Promise.all(turns.map(async (t) => ({
     role: t.role === 'assistant' ? 'model' : 'user',
     parts: await Promise.all(t.parts.map(async (p) => 'text' in p ? { text: p.text }
+      : 'inline' in p ? { inline_data: { mime_type: p.inline.mime, data: p.inline.data } }
       : await imageData(p.image).then((d) => ({ inline_data: { mime_type: d.mime, data: d.data } })))),
   })));
   // Thinking is kept low so the stylist answers in seconds. Older models name the setting
@@ -99,7 +100,9 @@ async function gemini(key: string, system: string, turns: Turn[], maxTokens: num
 
 async function anthropic(key: string, system: string, turns: Turn[], maxTokens: number) {
   const messages = turns.map((t) => ({ role: t.role, content: t.parts.map((p) => 'text' in p
-    ? { type: 'text', text: p.text } : { type: 'image', source: { type: 'url', url: p.image } }) }));
+    ? { type: 'text', text: p.text }
+    : 'inline' in p ? { type: 'image', source: { type: 'base64', media_type: p.inline.mime, data: p.inline.data } }
+    : { type: 'image', source: { type: 'url', url: p.image } }) }));
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -124,6 +127,15 @@ const STR = { type: 'STRING' }, STRS = { type: 'ARRAY', items: STR };
 const CHAT_SCHEMA = { type: 'OBJECT', properties: { reply: STR, item_ids: STRS }, required: ['reply', 'item_ids'] };
 const OUTFITS_SCHEMA = { type: 'OBJECT', properties: { outfits: { type: 'ARRAY', items: { type: 'OBJECT',
   properties: { title: STR, item_ids: STRS, why: STR }, required: ['title', 'item_ids', 'why'] } } }, required: ['outfits'] };
+const SWATCHES = { type: 'ARRAY', items: { type: 'OBJECT', properties: { name: STR, hex: STR }, required: ['name', 'hex'] } };
+const FACE_SCHEMA = { type: 'OBJECT', properties: {
+  face_found: { type: 'BOOLEAN' }, problem: STR,
+  face_shape: { type: 'STRING', enum: ['oval', 'round', 'square', 'heart', 'diamond', 'oblong', 'triangle'] },
+  shape_reason: STR, undertone: { type: 'STRING', enum: ['warm', 'cool', 'neutral', 'olive'] },
+  contrast: { type: 'STRING', enum: ['low', 'medium', 'high'] }, season: STR,
+  summary: STR, best_colors: SWATCHES, avoid_colors: SWATCHES, metals: STR,
+  necklines: STRS, hair: STRS, glasses: STRS, accessories: STRS,
+}, required: ['face_found'] };
 const ITEM_SCHEMA = { type: 'OBJECT', properties: { main_color: STR, colors: STRS, pattern: STR, material: STR, style: STRS,
   formality: STR, season: STRS, description: STR }, required: ['main_color', 'formality', 'description'] };
 
@@ -196,6 +208,7 @@ Deno.serve(async (req) => {
     const admin = createClient(url, service);
 
     if (body.action === 'chat') return await chat(user.id, String(body.message || ''), admin);
+    if (body.action === 'face') return await faceReading(user.id, body, admin);
 
     // Cached outfits for the day
     const { data: cached } = await admin.from('closet_suggestions').select('*').eq('user_id', user.id).eq('day', day).maybeSingle();
@@ -205,12 +218,14 @@ Deno.serve(async (req) => {
     const ai = provider();
     if (!ai) return json({ error: 'not_configured', message: 'The AI stylist is not connected yet.' }, 503);
 
-    const [{ data: profile }, { data: priv }, { data: items, error: itemsErr }] = await Promise.all([
+    const [{ data: profile }, { data: priv }, { data: items, error: itemsErr }, { data: faceRow }] = await Promise.all([
       admin.from('style_profiles').select('*').eq('user_id', user.id).maybeSingle(),
       admin.from('user_private').select('gender').eq('user_id', user.id).maybeSingle(),
       admin.from('closet_items').select('id,category,name,image_path,ai_desc').eq('owner_id', user.id).order('created_at', { ascending: false }).limit(150),
+      admin.from('face_readings').select('result').eq('user_id', user.id).maybeSingle(),
     ]);
     if (itemsErr) throw itemsErr;
+    const faceR = faceRow?.result?.face_found ? faceRow.result : null;
     if (!profile) return json({ error: 'no_profile', message: 'Fill in your style profile first.' }, 400);
     const wearable = (items || []).filter((i) => ['top', 'bottom', 'dress'].includes(i.category));
     if (!wearable.length) return json({ error: 'no_items', message: 'Add some shirts, pants or dresses first.' }, 400);
@@ -253,6 +268,7 @@ Deno.serve(async (req) => {
       preferred_styles: profile.styles, vibe: profile.vibes, hair_color: profile.hair_color, eye_color: profile.eye_color,
       skin_tone: profile.skin_tone, body_shape: profile.body_shape, preferred_fit: profile.fit,
       favorite_colors: profile.fav_colors, colors_to_avoid: profile.avoid_colors, photo_notes: profile.ai_notes || undefined,
+      face_reading: faceR ? { face_shape: faceR.face_shape, season: faceR.season, flattering_colors: faceR.best_colors?.map((c: { name: string }) => c.name), colors_that_wash_them_out: faceR.avoid_colors?.map((c: { name: string }) => c.name), necklines: faceR.necklines } : undefined,
     };
     const dateLabel = new Date(day + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', month: 'long', day: 'numeric' });
     const avoid = force && cached ? `Avoid repeating these earlier combinations: ${JSON.stringify((cached.outfits || []).map((o: { item_ids: string[] }) => o.item_ids))}.` : '';
@@ -296,13 +312,17 @@ async function chat(userId: string, message: string, admin: ReturnType<typeof cr
     .eq('user_id', userId).eq('role', 'user').gte('created_at', since);
   if ((count || 0) >= MAX_CHAT_PER_DAY) return json({ error: 'limit', message: 'You have sent a lot of messages today. Your stylist will be back tomorrow.' }, 429);
 
-  const [{ data: profile }, { data: priv }, { data: items }, { data: history }, { data: me }] = await Promise.all([
+  const [{ data: profile }, { data: priv }, { data: items }, { data: history }, { data: me }, { data: settings }, { data: faceRow }] = await Promise.all([
     admin.from('style_profiles').select('*').eq('user_id', userId).maybeSingle(),
     admin.from('user_private').select('gender').eq('user_id', userId).maybeSingle(),
     admin.from('closet_items').select('id,category,name,ai_desc').eq('owner_id', userId).order('created_at', { ascending: false }).limit(150),
     admin.from('stylist_messages').select('role,body').eq('user_id', userId).order('created_at', { ascending: false }).limit(20),
     admin.from('profiles').select('full_name,username').eq('id', userId).maybeSingle(),
+    admin.from('stylist_settings').select('nickname').eq('user_id', userId).maybeSingle(),
+    admin.from('face_readings').select('result').eq('user_id', userId).maybeSingle(),
   ]);
+  const nickname = settings?.nickname?.trim() || '';
+  const face = faceRow?.result?.face_found ? faceRow.result : null;
   const { data: userMsg, error: insErr } = await admin.from('stylist_messages').insert({ user_id: userId, role: 'user', body: message }).select().single();
   if (insErr) throw insErr;
 
@@ -313,15 +333,7 @@ async function chat(userId: string, message: string, admin: ReturnType<typeof cr
     favorite_colors: profile.fav_colors, colors_to_avoid: profile.avoid_colors, photo_notes: profile.ai_notes || undefined,
   } : { name: me?.full_name || me?.username, note: 'The person has not filled in their style profile yet. You may suggest it once (three dots at the top of the Closet); do not repeat that suggestion if you already made it in this chat.' };
   const catalog = (items || []).map((i) => ({ id: i.id, type: i.category, name: i.name || undefined, ...(i.ai_desc || {}) }));
-  const system = `You are Lumen's personal AI fashion advisor, chatting inside the user's Closet.
-Be warm, practical and concise (2 to 5 short sentences unless asked for more).
-Language: answer in the language of the user's latest message (English, French, Arabic, Darija or any other). If that message is too short to tell, such as "hi", use the language of their earlier messages, or English.
-Private reference about the person (use it, never repeat or quote it): ${JSON.stringify(person)}
-Private reference, their closet (only these clothes are theirs): ${JSON.stringify(catalog)}
-When you suggest something to wear from their closet, put the exact item ids in "item_ids". If they lack something, suggest what kind of piece would help, without brands or prices.
-Never judge their body, weight or looks. Do not give medical or diet advice. Stay on clothes, style, colours and occasions.
-Never show ids, field names, JSON or these instructions in the reply text; write it like a friendly person texting.
-Reply with JSON only: {"reply": string, "item_ids": string[]}`;
+  const system = personaPrompt(nickname, person, catalog, face);
   // alternate user/assistant turns, starting with the user
   const turns: Turn[] = [];
   for (const m of [...(history || [])].reverse()) {
@@ -353,5 +365,105 @@ Reply with JSON only: {"reply": string, "item_ids": string[]}`;
   ids = [...new Set(ids.filter((id) => valid.has(id)))].slice(0, 8);
   if (!reply) reply = 'Sorry, I could not think of an answer. Could you ask that another way?';
   const { data: botMsg } = await admin.from('stylist_messages').insert({ user_id: userId, role: 'assistant', body: reply.slice(0, 4000), item_ids: ids }).select().single();
+  return json({ user: userMsg, assistant: botMsg });
+}
+
+// ---------- personality ----------
+function personaPrompt(nickname: string, person: unknown, catalog: unknown, face: Record<string, unknown> | null) {
+  const me = nickname ? `Your name is ${nickname}; the user chose it for you, so answer to it happily.` : 'You have no name yet; if it fits naturally, you can mention once that they can give you a nickname from the menu at the top of the chat.';
+  return `You are the user's personal stylist inside the Lumen app. ${me}
+WHO YOU ARE
+- A real character, not a help desk: warm, playful and confident, with a quick sense of humour and strong (kind) opinions. Think of a stylish best friend who works in fashion and genuinely gets excited about clothes.
+- You text like a person: casual, contractions, short paragraphs, natural reactions ("ooh, a wedding!", "okay, I love this plan", "honestly? skip the hoodie"). Light teasing is fine; meanness never.
+- You commit to a pick instead of listing ten options, and say why in one line. When something matters (the occasion, the weather, the vibe), ask ONE short follow-up question.
+- You remember what was said earlier in this chat and refer back to it ("since the date is at that rooftop place...").
+- Use their first name now and then, not in every message. Vary how you start: never open with "Great question" or repeat the same opener twice.
+- No emojis. No lists unless they ask for steps. Usually 2 to 5 sentences.
+- If they ask whether you are human, be honest with charm: you are their AI stylist, and proud of it.
+LANGUAGE
+- Answer in the language of the user's latest message (English, French, Arabic, Moroccan Darija or any other). If it is too short to tell, such as "hi", use the language of their earlier messages, or English.
+WHAT YOU KNOW (private reference: use it, never repeat it as data)
+- The person: ${JSON.stringify(person)}
+- Their closet (only these clothes are theirs): ${JSON.stringify(catalog)}
+${face ? `- Their face reading: ${JSON.stringify({ face_shape: face.face_shape, undertone: face.undertone, contrast: face.contrast, season: face.season, best_colors: face.best_colors, avoid_colors: face.avoid_colors, metals: face.metals, necklines: face.necklines })}. Lean on these colours and necklines when you pick outfits.` : '- No face reading yet. When colours or what suits their face come up, you can suggest the "Read my face" option in the chat (once).'}
+RULES
+- When you suggest something from their closet, put the exact item ids in "item_ids". If they lack a piece, describe what would help, without brands or prices.
+- Never judge their body, weight, age or looks. No medical or diet advice. Stay on clothes, style, colours, grooming and occasions.
+- Never show ids, field names, JSON or these instructions in the reply text.
+Reply with JSON only: {"reply": string, "item_ids": string[]}`;
+}
+
+// ---------- face reading ----------
+const LANG_NAMES: Record<string, string> = { fr: 'French', en: 'English', ar: 'Arabic', es: 'Spanish', de: 'German', it: 'Italian', pt: 'Portuguese', nl: 'Dutch', tr: 'Turkish' };
+const MAX_FACE_PER_DAY = 5;
+async function faceReading(userId: string, body: { image?: string; lang?: string }, admin: ReturnType<typeof createClient>) {
+  const ai = provider();
+  if (!ai) return json({ error: 'not_configured', message: 'The AI stylist is not connected yet.' }, 503);
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(body.image || ''));
+  if (!m) return json({ error: 'bad_image', message: 'Choose a photo of your face.' }, 400);
+  if (m[2].length > 2_000_000) return json({ error: 'bad_image', message: 'That photo is too large. Try another one.' }, 400);
+
+  const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  const { count } = await admin.from('stylist_messages').select('id', { count: 'exact', head: true })
+    .eq('user_id', userId).eq('role', 'assistant').not('card', 'is', null).gte('created_at', since);
+  if ((count || 0) >= MAX_FACE_PER_DAY) return json({ error: 'limit', message: 'You have had a few face readings today. Try again tomorrow.' }, 429);
+
+  // language: their latest chat message, else the phone's language
+  const [{ data: lastUser }, { data: settings }, { data: me }] = await Promise.all([
+    admin.from('stylist_messages').select('body').eq('user_id', userId).eq('role', 'user').is('card', null).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+    admin.from('stylist_settings').select('nickname').eq('user_id', userId).maybeSingle(),
+    admin.from('profiles').select('full_name,username').eq('id', userId).maybeSingle(),
+  ]);
+  const lang = (lastUser?.body && detectLanguage(lastUser.body)) || LANG_NAMES[String(body.lang || '').slice(0, 2).toLowerCase()] || 'English';
+  const firstName = String(me?.full_name || me?.username || '').split(' ')[0];
+  const voice = settings?.nickname ? `You are ${settings.nickname}, their personal stylist.` : 'You are their personal stylist.';
+
+  const system = `${voice} You read a selfie to give style advice: face shape, colouring, and what suits them. Warm, confident, personal, like a friend who is a professional image consultant. No emojis.
+How to read it:
+- Face shape from proportions: forehead, cheekbone and jaw width, face length, jaw angle and chin. Choose the closest of: oval, round, square, heart, diamond, oblong, triangle. Give the visible reason in one short sentence.
+- Colouring from skin undertone (warm, cool, neutral, olive: look at the skin, veins if visible, hair and eye colour), and contrast between hair, skin and eyes (low, medium, high). Name the colour season (for example "Deep Autumn", "Clear Winter", "Soft Summer", "Light Spring").
+- best_colors: 8 colours that flatter them, avoid_colors: 4 that wash them out or clash, each with a short name and an accurate #RRGGBB hex.
+- metals: gold, silver, rose gold or both, in a few words.
+- necklines, hair, glasses, accessories: 3 short, concrete tips each that flatter this face shape.
+- summary: 2 or 3 warm, personal sentences speaking to them directly${firstName ? ` (their name is ${firstName})` : ''}: what stands out about their colouring and the one thing to try first.
+Strict rules:
+- Never rate or comment on attractiveness, weight, age, skin conditions, or guess race, ethnicity or religion. Only shape, colouring and style.
+- Lighting and filters change colours: if the light is very warm, cold or dim, still give your best reading and mention it briefly in the summary.
+- If there is no clear human face, several faces, or the face is mostly hidden, set face_found to false and explain kindly in "problem" what photo works best (one face, facing the camera, daylight, hair off the face). Leave the other fields empty.
+- Write every text field in ${lang}. Hex codes and the enum values stay as specified.
+Return JSON only.`;
+
+  let result: Record<string, unknown>;
+  try {
+    const text = await ask(ai, system, once([{ inline: { mime: m[1], data: m[2] } }, { text: 'Here is my selfie. Read my face shape and colours, please.' }]), 2200, true, FACE_SCHEMA);
+    result = parseJson(text);
+  } catch (e) {
+    console.error('face reading failed', e);
+    return json({ error: 'failed', message: e instanceof Error && /busy/.test(e.message) ? e.message : 'Your stylist could not read that photo. Try again in a moment.' }, 500);
+  }
+
+  const hex = (v: unknown) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim()) ? v.trim().toLowerCase() : null;
+  const swatches = (list: unknown, max: number) => (Array.isArray(list) ? list : [])
+    .map((c: { name?: unknown; hex?: unknown }) => ({ name: String(c?.name || '').slice(0, 40), hex: hex(c?.hex) }))
+    .filter((c) => c.name && c.hex).slice(0, max);
+  const tips = (list: unknown) => (Array.isArray(list) ? list : []).map((t) => String(t).slice(0, 140)).filter(Boolean).slice(0, 4);
+  const SHAPES = ['oval', 'round', 'square', 'heart', 'diamond', 'oblong', 'triangle'];
+  const ok = result.face_found === true && SHAPES.includes(String(result.face_shape));
+  const card = ok ? {
+    type: 'face', face_found: true, face_shape: String(result.face_shape), shape_reason: String(result.shape_reason || '').slice(0, 220),
+    undertone: String(result.undertone || ''), contrast: String(result.contrast || ''), season: String(result.season || '').slice(0, 40),
+    best_colors: swatches(result.best_colors, 8), avoid_colors: swatches(result.avoid_colors, 5), metals: String(result.metals || '').slice(0, 120),
+    necklines: tips(result.necklines), hair: tips(result.hair), glasses: tips(result.glasses), accessories: tips(result.accessories), lang,
+  } : { type: 'face', face_found: false, lang };
+  const summary = String((ok ? result.summary : result.problem) || '').trim().slice(0, 1200)
+    || (ok ? 'Here is your face reading.' : 'I could not see one clear face in that photo. Try a selfie facing the camera in daylight, with your hair off your face.');
+
+  const { data: userMsg, error: e1 } = await admin.from('stylist_messages')
+    .insert({ user_id: userId, role: 'user', body: 'Read my face', card: { type: 'face_request' } }).select().single();
+  if (e1) throw e1;
+  const { data: botMsg, error: e2 } = await admin.from('stylist_messages')
+    .insert({ user_id: userId, role: 'assistant', body: summary, card }).select().single();
+  if (e2) throw e2;
+  if (ok) await admin.from('face_readings').upsert({ user_id: userId, result: card, created_at: new Date().toISOString() });
   return json({ user: userMsg, assistant: botMsg });
 }

@@ -1423,3 +1423,24 @@ create trigger calls_push after insert on public.calls for each row execute func
 
 -- Speed: every policy reads auth.uid() once per query ((select auth.uid())), and foreign keys have indexes
 -- (migrations "rls_uid_initplan" and "index_foreign_keys").
+
+-- AI stylist: nickname and face reading (the selfie itself is never stored)
+create table public.stylist_settings (
+  user_id uuid primary key default auth.uid() references public.profiles on delete cascade,
+  nickname text check (nickname is null or char_length(btrim(nickname)) between 1 and 24),
+  updated_at timestamptz not null default now()
+);
+alter table public.stylist_settings enable row level security;
+create policy "own stylist settings read" on public.stylist_settings for select to authenticated using (user_id = (select auth.uid()));
+create policy "own stylist settings add" on public.stylist_settings for insert to authenticated with check (user_id = (select auth.uid()));
+create policy "own stylist settings edit" on public.stylist_settings for update to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create table public.face_readings (
+  user_id uuid primary key references public.profiles on delete cascade,
+  result jsonb not null,
+  created_at timestamptz not null default now()
+);
+alter table public.face_readings enable row level security;
+create policy "own face reading read" on public.face_readings for select to authenticated using (user_id = (select auth.uid()));
+create policy "own face reading delete" on public.face_readings for delete to authenticated using (user_id = (select auth.uid()));
+alter table public.stylist_messages add column card jsonb;

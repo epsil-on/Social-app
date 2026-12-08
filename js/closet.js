@@ -385,6 +385,57 @@ export async function viewStyleProfile(root) {
 
 // ---------- chat with the AI stylist ----------
 const STYLIST_IDEAS = ['What should I wear today?', 'Outfit for a date night', 'What goes with my favourite shirt?', 'What is missing from my closet?'];
+const FACE_SHAPES = { oval: 'Oval', round: 'Round', square: 'Square', heart: 'Heart', diamond: 'Diamond', oblong: 'Oblong', triangle: 'Triangle' };
+const cap = (v) => v ? v[0].toUpperCase() + v.slice(1) : '';
+
+// A selfie is shrunk on the phone and sent once for the reading; it is never stored.
+function readPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.86));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That file is not a photo we can read.')); };
+    img.src = url;
+  });
+}
+function pickPhoto(selfie) {
+  return new Promise((resolve) => {
+    const input = h('input', { type: 'file', accept: 'image/*', hidden: true });
+    if (selfie) input.setAttribute('capture', 'user');
+    input.onchange = () => { resolve(input.files?.[0] || null); input.remove(); };
+    document.body.append(input); input.click();
+  });
+}
+
+// The face reading result, shown inside the stylist's message
+function faceCard(c) {
+  if (!c?.face_found) return null;
+  const swatch = (x, avoid) => h('div', { class: 'fr-sw' + (avoid ? ' avoid' : '') },
+    h('span', { class: 'fr-dot', style: `background:${x.hex}` }), h('span', { class: 'fr-sw-name' }, x.name));
+  const tips = (title, list) => list?.length ? h('div', { class: 'fr-tips' }, h('div', { class: 'fr-label' }, title),
+    h('ul', {}, list.map(t => h('li', {}, t)))) : null;
+  return h('div', { class: 'face-card' },
+    h('div', { class: 'fr-top' },
+      h('div', { class: 'fr-shape' }, h('span', { class: 'fr-shape-ic ' + c.face_shape }), h('div', {},
+        h('div', { class: 'fr-label' }, 'Face shape'), h('strong', {}, FACE_SHAPES[c.face_shape] || cap(c.face_shape)))),
+      c.season ? h('div', { class: 'fr-season' }, h('div', { class: 'fr-label' }, 'Colour season'), h('strong', {}, c.season)) : null),
+    c.shape_reason ? h('p', { class: 'fr-reason' }, c.shape_reason) : null,
+    h('div', { class: 'fr-chips' },
+      c.undertone ? h('span', { class: 'fr-chip' }, cap(c.undertone) + ' undertone') : null,
+      c.contrast ? h('span', { class: 'fr-chip' }, cap(c.contrast) + ' contrast') : null,
+      c.metals ? h('span', { class: 'fr-chip' }, c.metals) : null),
+    c.best_colors?.length ? h('div', { class: 'fr-block' }, h('div', { class: 'fr-label' }, 'Your best colours'),
+      h('div', { class: 'fr-swatches' }, c.best_colors.map(x => swatch(x)))) : null,
+    c.avoid_colors?.length ? h('div', { class: 'fr-block' }, h('div', { class: 'fr-label' }, 'Colours to avoid'),
+      h('div', { class: 'fr-swatches' }, c.avoid_colors.map(x => swatch(x, true)))) : null,
+    tips('Necklines', c.necklines), tips('Hair', c.hair), tips('Glasses', c.glasses), tips('Accessories', c.accessories));
+}
 
 // A stylist answer should be plain text. Older answers were sometimes saved with the model's
 // raw JSON (and data it was given) around them: show only the reply and its clothes.
@@ -413,14 +464,19 @@ export async function viewStylistChat(root, cleanups) {
   const chat = h('div', { class: 'chat stylist-chat' });
   const msgsEl = h('div', { class: 'msgs' });
   const notice = h('div');
+  const nameEl = h('div', { class: 'strong ellipsis' }, 'AI stylist');
+  let nickname = '';
   chat.append(msgsEl);
   root.append(
     h('header', { class: 'chat-head' },
       h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: () => go('#/closet') }, icon('back', 26)),
-      h('div', { class: 'stylist-av' }, icon('star', 18)),
-      h('div', { class: 'grow min0' }, h('div', { class: 'strong ellipsis' }, 'AI stylist'), h('div', { class: 'muted small ellipsis' }, 'Knows your closet and your style')),
+      h('button', { class: 'stylist-id', 'aria-label': 'Give your stylist a nickname', onclick: () => renameStylist() },
+        h('div', { class: 'stylist-av' }, icon('star', 18)),
+        h('div', { class: 'grow min0' }, nameEl, h('div', { class: 'muted small ellipsis' }, 'Your AI stylist'))),
       h('button', { class: 'icon-btn', 'aria-label': 'Style profile', title: 'Style profile', onclick: () => go('#/closet/profile') }, icon('settings', 22)),
-      h('button', { class: 'icon-btn', 'aria-label': 'More', title: 'More', onclick: () => sheet('AI stylist', [
+      h('button', { class: 'icon-btn', 'aria-label': 'More', title: 'More', onclick: () => sheet(nickname || 'AI stylist', [
+        { label: nickname ? 'Change nickname' : 'Give a nickname', run: renameStylist },
+        { label: 'Read my face', run: faceFlow },
         { label: 'Style profile', run: () => go('#/closet/profile') },
         { label: 'Clear chat', run: clearChat, danger: true },
       ]) }, icon('dotsV', 22))),
@@ -428,17 +484,21 @@ export async function viewStylistChat(root, cleanups) {
 
   const text = h('textarea', { class: 'composer-input', rows: 1, maxlength: 1000, placeholder: 'Ask your stylist...' });
   const sendBtn = h('button', { class: 'link-btn strong', hidden: true, type: 'submit' }, 'Send');
-  const composer = h('form', { class: 'composer' }, text, sendBtn);
+  const faceBtn = h('button', { type: 'button', class: 'icon-btn composer-face', 'aria-label': 'Read my face', title: 'Read my face', onclick: () => faceFlow() }, icon('faceScan', 22));
+  const composer = h('form', { class: 'composer' }, faceBtn, text, sendBtn);
   text.oninput = () => { text.style.height = 'auto'; text.style.height = Math.min(120, text.scrollHeight) + 'px'; sendBtn.hidden = !text.value.trim(); };
   text.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && window.matchMedia('(pointer:fine)').matches) { e.preventDefault(); composer.requestSubmit(); } });
   root.append(composer);
 
-  const [{ data: history, error }, items, { data: sp }] = await Promise.all([
+  const [{ data: history, error }, items, { data: sp }, { data: settings }] = await Promise.all([
     sb.from('stylist_messages').select('*').eq('user_id', state.me.id).order('created_at').limit(200),
     loadItems(),
     sb.from('style_profiles').select('user_id').eq('user_id', state.me.id).maybeSingle(),
+    sb.from('stylist_settings').select('nickname').eq('user_id', state.me.id).maybeSingle(),
   ]);
   if (error) fail(error);
+  const setName = (n) => { nickname = (n || '').trim(); nameEl.textContent = nickname || 'AI stylist'; };
+  setName(settings?.nickname);
   const get = await signUrls(items.map(i => i.image_path));
   const byId = new Map(items.map(i => [i.id, i]));
   let sending = false;
@@ -452,16 +512,19 @@ export async function viewStylistChat(root, cleanups) {
     const pics = (m.item_ids || []).map(id => byId.get(id)).filter(Boolean);
     return h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.pending ? ' pending' : '') },
       h('div', { class: 'bubble' + (mine ? '' : ' stylist-bubble') },
-        h('span', { class: 'msg-text' }, m.body),
+        m.card?.type === 'face_request' ? h('span', { class: 'msg-text face-req' }, icon('faceScan', 16), m.body) : h('span', { class: 'msg-text' }, m.body),
+        m.card?.type === 'face' ? faceCard(m.card) : null,
         pics.length ? h('div', { class: 'stylist-items' }, pics.map(i =>
           h('figure', {}, h('img', { src: get(i.image_path), alt: i.name || catLabel(i.category) }), h('figcaption', {}, i.name || catLabel(i.category))))) : null));
   }
   function welcome() {
     return h('div', { class: 'stylist-welcome' },
       h('div', { class: 'stylist-av big' }, icon('star', 30)),
-      h('strong', {}, 'Hi ' + (state.me.full_name || state.me.username).split(' ')[0]),
+      h('strong', {}, 'Hi ' + (state.me.full_name || state.me.username).split(' ')[0] + (nickname ? `, it's ${nickname}` : '')),
       h('p', { class: 'muted small' }, items.length ? `I can see the ${items.length} item${items.length > 1 ? 's' : ''} in your closet. Ask me anything about what to wear.` : 'Your closet is empty for now. Add some clothes and I can build outfits from them, or ask me any style question.'),
-      h('div', { class: 'stylist-ideas' }, STYLIST_IDEAS.map(q => h('button', { class: 'cat-chip', onclick: () => send(q) }, q))));
+      h('div', { class: 'stylist-ideas' },
+        h('button', { class: 'cat-chip face-chip', onclick: () => faceFlow() }, icon('faceScan', 16), 'Read my face'),
+        STYLIST_IDEAS.map(q => h('button', { class: 'cat-chip', onclick: () => send(q) }, q))));
   }
   const typing = h('div', { class: 'msg' }, h('div', { class: 'bubble typing' }, h('span'), h('span'), h('span')));
   const list = [...(history || [])];
@@ -496,6 +559,55 @@ export async function viewStylistChat(root, cleanups) {
     text.value = ''; text.oninput();
     send(body);
   };
+
+  async function faceFlow() {
+    if (sending) return;
+    const m = modal('Read my face', [
+      h('div', { class: 'face-intro' },
+        h('div', { class: 'face-intro-ic' }, icon('faceScan', 34)),
+        h('p', {}, 'Your stylist looks at your face shape and colouring, then tells you which necklines, hairstyles and glasses suit you, and which colours to wear and avoid.'),
+        h('p', { class: 'muted small' }, 'For the best reading: one face, looking at the camera, in daylight, no filter, hair off your face. The photo is only used for this reading and is not saved.')),
+      h('div', { class: 'col gap' },
+        h('button', { class: 'btn primary', onclick: () => { m.close(); start(true); } }, icon('camera', 18), 'Take a selfie'),
+        h('button', { class: 'btn ghost', onclick: () => { m.close(); start(false); } }, icon('image', 18), 'Choose a photo')),
+    ]);
+    async function start(selfie) {
+      const file = await pickPhoto(selfie);
+      if (!file) return;
+      let image;
+      try { image = await readPhoto(file); } catch (e) { return toast(e.message); }
+      const temp = { role: 'user', body: 'Read my face', card: { type: 'face_request' }, pending: true };
+      list.push(temp); sending = true; draw();
+      const { data, error } = await sb.functions.invoke('stylist', { body: { action: 'face', image, lang: navigator.language } });
+      sending = false;
+      let res = data;
+      if (error) res = await error.context?.json?.().catch(() => null) || { message: error.message };
+      list.splice(list.indexOf(temp), 1);
+      if (res?.user && res?.assistant) list.push(res.user, res.assistant);
+      else toast(res?.message || 'Your stylist could not read that photo. Try again.');
+      draw();
+    }
+  }
+
+  function renameStylist() {
+    const input = h('input', { class: 'input', maxlength: 24, value: nickname, placeholder: 'For example: Ines, Max, Coco' });
+    const save = async (value) => {
+      const v = (value || '').trim();
+      const { error } = await sb.from('stylist_settings').upsert({ user_id: state.me.id, nickname: v || null, updated_at: new Date().toISOString() });
+      if (error) return fail(error);
+      setName(v); m.close(); draw();
+      toast(v ? `Your stylist is now ${v}` : 'Nickname removed');
+    };
+    const m = modal('Your stylist\'s nickname', [
+      h('p', { class: 'muted small' }, 'Pick a name for your stylist. It shows at the top of the chat, and your stylist will answer to it.'),
+      input,
+      h('div', { class: 'row end gap', style: 'margin-top:12px' },
+        nickname ? h('button', { class: 'btn ghost', onclick: () => save('') }, 'Remove') : null,
+        h('button', { class: 'btn primary', onclick: () => save(input.value) }, 'Save')),
+    ]);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(input.value); });
+    setTimeout(() => input.focus(), 50);
+  }
 
   async function clearChat() {
     if (!list.length) return;
