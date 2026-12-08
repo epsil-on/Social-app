@@ -16,9 +16,12 @@ const MAX_CHAT_PER_DAY = 60;
 
 // ---------- AI provider: Google Gemini (free key) or Anthropic ----------
 // GEMINI_API_KEY (free from Google AI Studio) is used first; ANTHROPIC_API_KEY also works.
+// Flash-Lite comes first: on the free tier it answers in about 2 seconds, while the bigger model
+// is often overloaded. A busy or missing model is skipped at once.
 type Part = { text: string } | { image: string };            // image = URL to fetch
 type Turn = { role: 'user' | 'assistant'; parts: Part[] };
-const GEMINI_MODELS = (Deno.env.get('GEMINI_MODEL') || 'gemini-flash-latest,gemini-2.5-flash,gemini-flash-lite-latest').split(',');
+const GEMINI_MODELS = (Deno.env.get('GEMINI_MODEL') || 'gemini-flash-lite-latest,gemini-flash-latest,gemini-2.5-flash-lite').split(',');
+const GEMINI_TIMEOUT_MS = 20000;   // a stuck model is skipped so the user never waits minutes
 const CLAUDE_MODEL = Deno.env.get('STYLIST_MODEL') || 'claude-haiku-5-5';
 
 function provider() {
@@ -44,18 +47,40 @@ async function gemini(key: string, system: string, turns: Turn[], maxTokens: num
     parts: await Promise.all(t.parts.map(async (p) => 'text' in p ? { text: p.text }
       : await imageData(p.image).then((d) => ({ inline_data: { mime_type: d.mime, data: d.data } })))),
   })));
-  const body = JSON.stringify({
+  // Thinking is kept low so the stylist answers in seconds. Older models name the setting
+  // differently, so each form is tried and dropped if the model rejects it.
+  const thinkingForms: (Record<string, unknown> | null)[] = [{ thinkingLevel: 'low' }, { thinkingBudget: 0 }, null];
+  const makeBody = (thinking: Record<string, unknown> | null) => JSON.stringify({
     systemInstruction: { parts: [{ text: system }] }, contents,
     // extra room: newer models spend part of the budget thinking before they answer
-    generationConfig: { maxOutputTokens: maxTokens + 4096, temperature: 0.8, ...(wantJson ? { responseMimeType: 'application/json' } : {}) },
+    generationConfig: { maxOutputTokens: maxTokens + 2048, temperature: 0.8,
+      ...(thinking ? { thinkingConfig: thinking } : {}), ...(wantJson ? { responseMimeType: 'application/json' } : {}) },
   });
   let last = '';
   for (const model of GEMINI_MODELS) {
+    let form = 0;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model.trim()}:generateContent`,
-        { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body });
+      const t0 = Date.now();
+      let r: Response;
+      try {
+        r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model.trim()}:generateContent`,
+          { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: makeBody(thinkingForms[form]),
+            signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS) });
+      } catch (_) {
+        console.log(`stylist: ${model.trim()} gave no answer within ${GEMINI_TIMEOUT_MS} ms, trying the next model`);
+        last = 'timeout'; break;
+      }
+      console.log(`stylist: ${model.trim()} -> ${r.status} in ${Date.now() - t0} ms`);
+      if (r.status === 400 && form < thinkingForms.length - 1) {
+        const err = await r.text();
+        if (/thinking/i.test(err)) { form++; attempt--; continue; }   // this model wants the other setting
+        last = `400: ${err.slice(0, 200)}`;
+        if (/API_KEY_INVALID/.test(err)) throw new Error('The stylist key is not valid. Check GEMINI_API_KEY in Supabase.');
+        throw new Error(`AI request rejected (${last})`);
+      }
       if (r.ok) {
         const data = await r.json();
+        console.log(`stylist: ${model.trim()} answered, thinking=${JSON.stringify(thinkingForms[form])}, tokens=${JSON.stringify(data.usageMetadata || {})}`);
         const text = (data.candidates?.[0]?.content?.parts || []).map((p: { text?: string }) => p.text || '').join('');
         if (text) return text;
         last = 'empty answer'; break;
@@ -63,12 +88,12 @@ async function gemini(key: string, system: string, turns: Turn[], maxTokens: num
       last = `${r.status}: ${(await r.text()).slice(0, 200)}`;
       if (r.status === 401 || r.status === 403 || /API_KEY_INVALID/.test(last)) throw new Error('The stylist key is not valid. Check GEMINI_API_KEY in Supabase.');
       if (r.status === 400) throw new Error(`AI request rejected (${last})`);
-      if (r.status === 404) break;                       // model not offered, try the next one
+      if (r.status === 404 || r.status === 503) break;   // not offered or overloaded: try the next model
       if (r.status === 429 || r.status >= 500) { await sleep(1500); continue; }
       break;
     }
   }
-  throw new Error(last.startsWith('429') ? 'Your stylist is busy right now, try again in a minute' : `AI request failed (${last})`);
+  throw new Error(last.startsWith('429') || last === 'timeout' ? 'Your stylist is busy right now, try again in a minute' : `AI request failed (${last})`);
 }
 
 async function anthropic(key: string, system: string, turns: Turn[], maxTokens: number) {
