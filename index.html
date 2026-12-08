@@ -17,7 +17,7 @@
 <style>
 :root{
   --bg:#ffffff; --bg2:#f5f5f6; --fg:#111113; --muted:#6e6e76; --line:#e4e4e7; --accent:#2f5bea; --accent-fg:#fff;
-  --like:#e0245e; --gold1:#f6dc8f; --gold2:#d4a23f; --gold3:#9c6b1c; --danger:#d12c2c; --ok:#1f8a4c; --radius:12px; --nav-h:56px; --top-h:52px;
+  --like:#e0245e; --navy:#14213d; --navy2:#25396a; --brown:#5e3a22; --cognac:#a8713f; --latte:#d8b48e; --cream:#f3e7d8; --danger:#d12c2c; --ok:#1f8a4c; --radius:12px; --nav-h:56px; --top-h:52px;
   --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
 }
 @media (prefers-color-scheme: dark){
@@ -84,7 +84,7 @@ textarea.input{resize:vertical}
 .av.empty{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23a1a1aa'%3E%3Ccircle cx='12' cy='8' r='4.2'/%3E%3Cpath d='M3.5 21c.6-4.4 4-6.6 8.5-6.6s7.9 2.2 8.5 6.6z'/%3E%3C/svg%3E")}
 .av.group{display:flex;align-items:center;justify-content:center;background-image:none;color:var(--muted)}
 .av.ring{padding:3px;background:var(--line)} .av.ring img{border-radius:50%;border:2.5px solid var(--bg)}
-.av.ring.new{background:linear-gradient(45deg,#f5a623,#e0245e 50%,#7b3fe4)}
+.av.ring.new{background:linear-gradient(45deg,var(--cognac),var(--brown) 40%,var(--navy2))}
 .av.ring.seen{background:var(--line)}
 
 /* layout */
@@ -1084,7 +1084,7 @@ body.in-dms .brand-caret{display:none}
 /* the photo sits inside the circle's inner square, so the whole piece of clothing shows */
 .sugg img{width:100%;height:100%;object-fit:contain;padding:9px;background:#fff;border-radius:50%;border:2px solid var(--bg);display:block}
 .sugg .sugg-2{position:absolute;right:-5px;bottom:-5px;width:26px;height:26px;padding:2px;object-fit:contain;background:#fff;border-radius:50%;border:2px solid var(--bg)}
-.sugg.on{background:conic-gradient(from 210deg,var(--gold1),var(--gold2),var(--gold3),var(--gold2),var(--gold1));transform:scale(1.06)}
+.sugg.on{background:conic-gradient(from 200deg,var(--navy2),var(--cognac),var(--brown),var(--navy),var(--navy2));transform:scale(1.06)}
 .sugg.empty{display:flex;align-items:center;justify-content:center;background:var(--bg2);border:1.5px dashed var(--line);color:var(--muted)}
 .closet-cats{display:flex;gap:8px;overflow-x:auto;padding:12px 0 2px;scrollbar-width:none}
 .closet-cats::-webkit-scrollbar{display:none}
@@ -1114,29 +1114,30 @@ body.in-dms .brand-caret{display:none}
 
 /* AI stylist + style profile */
 .ai-status-wrap{display:flex;justify-content:center;min-height:6px}
-.ai-status{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--gold3);padding:4px 10px;border-radius:12px;background:rgba(212,162,63,.13);text-align:center}
+.ai-status{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--navy2);padding:4px 10px;border-radius:12px;background:rgba(37,57,106,.09);text-align:center}
 .ai-status.muted{color:var(--muted);background:var(--bg2);font-weight:500}
 .ai-status svg{fill:currentColor}
 .ai-status.working{color:var(--fg);background:var(--bg2)}
-.ai-dot{width:8px;height:8px;border-radius:50%;background:var(--gold2);animation:pulse 1s ease-in-out infinite}
+.ai-dot{width:8px;height:8px;border-radius:50%;background:var(--cognac);animation:pulse 1s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.3}}
 .ai-setup{position:relative;overflow:hidden;display:flex;align-items:center;gap:12px;width:100%;padding:13px 14px;border-radius:18px;color:#fff;text-align:left;margin-top:6px;
-  background:radial-gradient(120% 160% at 0% 0%,#3a2f17 0%,#17130b 55%,#0d0b07 100%);border:1px solid rgba(246,220,143,.45);
-  box-shadow:0 8px 24px rgba(156,107,28,.28),inset 0 1px 0 rgba(255,255,255,.08)}
-.ai-setup::after{content:'';position:absolute;inset:0;background:linear-gradient(105deg,transparent 35%,rgba(246,220,143,.28) 50%,transparent 65%);transform:translateX(-100%);animation:aiSweep 3.6s ease-in-out infinite;pointer-events:none}
+  background:linear-gradient(115deg,var(--navy) 0%,var(--navy2) 48%,#4a3324 78%,var(--brown) 100%);border:1px solid rgba(216,180,142,.4);
+  box-shadow:0 8px 24px rgba(20,33,61,.32),inset 0 1px 0 rgba(255,255,255,.1)}
+.ai-setup::after{content:'';position:absolute;inset:0;background:linear-gradient(105deg,transparent 35%,rgba(243,231,216,.22) 50%,transparent 65%);transform:translateX(-100%);animation:aiSweep 3.6s ease-in-out infinite;pointer-events:none}
 @keyframes aiSweep{0%,55%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
 .ai-setup .ai-text{display:flex;flex-direction:column;flex:1;min-width:0}
 .ai-setup .ic{flex:none}
-.ai-setup strong{color:var(--gold1);font-size:15px}
+.ai-setup strong{color:var(--cream);font-size:15px}
 .ai-setup .small{color:rgba(255,255,255,.78)}
-.ai-setup svg{fill:var(--gold1)}
-.ai-setup .ai-badge{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;background:linear-gradient(135deg,var(--gold1),var(--gold2) 60%,var(--gold3));box-shadow:0 0 0 3px rgba(246,220,143,.15)}
-.ai-setup .ai-badge svg{fill:#1a140a}
+.ai-setup svg{fill:var(--latte)}
+.ai-setup .ai-badge{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;background:linear-gradient(135deg,var(--latte),var(--cognac) 55%,var(--brown));box-shadow:0 0 0 3px rgba(216,180,142,.18)}
+.ai-setup .ai-badge svg{fill:var(--cream)}
 .ai-setup:active{transform:scale(.985)}
 @media (prefers-reduced-motion:reduce){.ai-setup::after{animation:none;opacity:0}}
+@media (prefers-color-scheme: dark){.ai-status{color:var(--latte);background:rgba(216,180,142,.12)}}
 .ai-setup-wrap{display:flex}
-.stylist-av{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;flex:none;color:#1a140a;background:linear-gradient(135deg,var(--gold1),var(--gold2) 60%,var(--gold3))}
-.stylist-av svg{fill:#1a140a}
+.stylist-av{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;flex:none;color:var(--cream);background:linear-gradient(135deg,var(--navy2),var(--navy) 50%,var(--brown))}
+.stylist-av svg{fill:var(--latte)}
 .stylist-av.big{width:64px;height:64px}
 .stylist-welcome{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:28px 12px}
 .stylist-welcome p{max-width:300px;margin:0}
