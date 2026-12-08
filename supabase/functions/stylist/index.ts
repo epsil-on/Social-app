@@ -148,6 +148,30 @@ function extractReply(text: string): { reply: string; ids: string[] } {
 }
 const once = (parts: Part[]): Turn[] => [{ role: 'user', parts }];
 
+// Which language a chat message is written in. The light model drifts to the previous language,
+// so it is told explicitly. Returns null when a message is too short or unclear to tell.
+const WORDS: Record<string, string[]> = {
+  French: ['je', 'tu', 'le', 'la', 'les', 'des', 'pour', 'avec', 'est', 'et', 'un', 'une', 'quoi', 'que', 'mon', 'ma', 'mes', 'pas', 'chaussures', 'robe', 'bonjour', 'salut', 'merci', 'aujourd', 'ce', 'cette', 'quel', 'quelle'],
+  English: ['i', 'you', 'the', 'a', 'and', 'for', 'with', 'is', 'what', 'my', 'to', 'it', 'have', 'today', 'wear', 'something', 'about', 'should', 'can', 'me', 'shoes', 'hi', 'hello', 'thanks', 'how', 'do'],
+  Spanish: ['yo', 'el', 'los', 'las', 'para', 'con', 'que', 'qué', 'una', 'hola', 'gracias', 'zapatos', 'ropa', 'hoy', 'mi', 'tengo', 'puedo', 'pongo', 'ponerme', 'cita', 'boda'],
+  Darija: ['chno', 'chnou', 'achno', 'wach', 'ana', 'bghit', 'nlbs', 'nlbes', 'dyal', 'dial', 'lyoum', 'mzyan', 'kifach', 'labas', 'salam', 'chi', 'bzaf', 'hadi', 'hada'],
+};
+function detectLanguage(text: string): string | null {
+  if (/[\u0600-\u06FF]/.test(text)) return 'Arabic, in the same dialect the user wrote (Moroccan Darija if they wrote Darija), using Arabic script';
+  const tokens = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z']+/g) || [];
+  if (tokens.length < 2 && !/[éèêàçùœ]/i.test(text)) return null;
+  let best: string | null = null, top = 0;
+  for (const [lang, list] of Object.entries(WORDS)) {
+    const set = new Set(list.map((w) => w.normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
+    let n = tokens.filter((t) => set.has(t.replace(/'.*$/, ''))).length;
+    if (lang === 'French' && /[èêàçùœ]/i.test(text)) n += 2;      // é is shared with Spanish
+    if (lang === 'Spanish' && /[ñ¿¡]|\bqu[eé] me\b|\bpongo\b/i.test(text)) n += 2;
+    if (n > top) { top = n; best = lang; }
+  }
+  if (best === 'Darija') return 'Moroccan Darija written in Latin letters, the way the user wrote it';
+  return top ? best : null;
+}
+
 function parseJson(text: string) {
   const start = text.indexOf('{'), end = text.lastIndexOf('}');
   if (start < 0 || end < start) throw new Error('AI returned no JSON');
@@ -287,10 +311,11 @@ async function chat(userId: string, message: string, admin: ReturnType<typeof cr
     preferred_styles: profile.styles, vibe: profile.vibes, hair_color: profile.hair_color, eye_color: profile.eye_color,
     skin_tone: profile.skin_tone, body_shape: profile.body_shape, preferred_fit: profile.fit,
     favorite_colors: profile.fav_colors, colors_to_avoid: profile.avoid_colors, photo_notes: profile.ai_notes || undefined,
-  } : { name: me?.full_name || me?.username, note: 'The person has not filled in their style profile yet. Gently suggest it (three dots at the top of the Closet) when it would help.' };
+  } : { name: me?.full_name || me?.username, note: 'The person has not filled in their style profile yet. You may suggest it once (three dots at the top of the Closet); do not repeat that suggestion if you already made it in this chat.' };
   const catalog = (items || []).map((i) => ({ id: i.id, type: i.category, name: i.name || undefined, ...(i.ai_desc || {}) }));
   const system = `You are Lumen's personal AI fashion advisor, chatting inside the user's Closet.
-Be warm, practical and concise (2 to 5 short sentences unless asked for more). Reply in the same language the user writes in.
+Be warm, practical and concise (2 to 5 short sentences unless asked for more).
+Language: answer in the language of the user's latest message (English, French, Arabic, Darija or any other). If that message is too short to tell, such as "hi", use the language of their earlier messages, or English.
 Private reference about the person (use it, never repeat or quote it): ${JSON.stringify(person)}
 Private reference, their closet (only these clothes are theirs): ${JSON.stringify(catalog)}
 When you suggest something to wear from their closet, put the exact item ids in "item_ids". If they lack something, suggest what kind of piece would help, without brands or prices.
@@ -309,6 +334,11 @@ Reply with JSON only: {"reply": string, "item_ids": string[]}`;
   }
   if (turns.length && turns[turns.length - 1].role === 'user') turns[turns.length - 1].parts.push({ text: message });
   else turns.push({ role: 'user', parts: [{ text: message }] });
+  // the light model tends to stay in the previous language: remind it on every message (not stored, not shown)
+  const lang = detectLanguage(message);
+  turns[turns.length - 1].parts.push({ text: lang
+    ? `(Note for the stylist: the message above is written in ${lang.split(',')[0]}. Your reply must be in ${lang}, even if earlier messages used another language.)`
+    : '(Note for the stylist: reply in the same language as the message just above.)' });
 
   let reply = '', ids: string[] = [];
   try {
