@@ -1185,8 +1185,10 @@ body.in-dms .brand-caret{display:none}
 .stylist-items img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:10px;background:var(--bg)}
 .stylist-items figcaption{font-size:11px;line-height:1.2;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stylist-chat .msg{max-width:86%}
-.stylist-notice{display:flex;align-items:center;gap:10px;margin:8px 10px 0;padding:10px 14px;border-radius:14px;text-align:left;background:rgba(123,63,228,.08);color:var(--fg)}
-.stylist-notice span{display:flex;flex-direction:column;flex:1}
+.stylist-notice{display:flex;align-items:center;gap:10px;margin:8px 10px 0;padding:10px 14px;border-radius:14px;text-align:left;background:rgba(37,57,106,.08);color:var(--fg)}
+.stylist-notice>span:first-child{display:flex;flex-direction:column;flex:1;min-width:0}
+.stylist-notice .ic{flex:none}
+@media (prefers-color-scheme: dark){.stylist-notice{background:rgba(216,180,142,.1)}}
 .stylist-notice svg{fill:currentColor}
 .bubble.typing{flex-direction:row;gap:4px;padding:12px 14px}
 .bubble.typing span{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:typing 1.2s infinite}
