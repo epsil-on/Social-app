@@ -1125,7 +1125,8 @@ body.in-dms .brand-caret{display:none}
   box-shadow:0 8px 24px rgba(156,107,28,.28),inset 0 1px 0 rgba(255,255,255,.08)}
 .ai-setup::after{content:'';position:absolute;inset:0;background:linear-gradient(105deg,transparent 35%,rgba(246,220,143,.28) 50%,transparent 65%);transform:translateX(-100%);animation:aiSweep 3.6s ease-in-out infinite;pointer-events:none}
 @keyframes aiSweep{0%,55%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
-.ai-setup span{display:flex;flex-direction:column;flex:1;min-width:0}
+.ai-setup .ai-text{display:flex;flex-direction:column;flex:1;min-width:0}
+.ai-setup .ic{flex:none}
 .ai-setup strong{color:var(--gold1);font-size:15px}
 .ai-setup .small{color:rgba(255,255,255,.78)}
 .ai-setup svg{fill:var(--gold1)}
