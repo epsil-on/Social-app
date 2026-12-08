@@ -92,7 +92,7 @@ export async function viewCloset(root) {
   refreshBtn.onclick = () => askStylist(true);
 
   outfits = suggestions(items).map(o => ({ title: null, why: null, items: o }));
-  stylistBtn.replaceChildren(h('button', { class: 'ai-setup', onclick: () => go('#/closet/stylist') }, icon('star', 16),
+  stylistBtn.replaceChildren(h('button', { class: 'ai-setup', onclick: () => go('#/closet/stylist') }, h('span', { class: 'ai-badge' }, icon('star', 18)),
     h('span', {}, h('strong', {}, 'Meet your AI stylist'), h('span', { class: 'small' }, sp ? 'Ask what to wear, get outfit ideas from your closet' : 'Chat about your style, then fill in your style profile')), icon('back', 16, 'flip')));
   if (sp && hasWearable) askStylist(false);
 
