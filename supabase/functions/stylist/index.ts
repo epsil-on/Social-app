@@ -41,7 +41,7 @@ async function imageData(url: string) {
   return { mime: mime.startsWith('image/') ? mime : 'image/jpeg', data: btoa(bin) };
 }
 
-async function gemini(key: string, system: string, turns: Turn[], maxTokens: number, wantJson: boolean) {
+async function gemini(key: string, system: string, turns: Turn[], maxTokens: number, wantJson: boolean, schema?: unknown) {
   const contents = await Promise.all(turns.map(async (t) => ({
     role: t.role === 'assistant' ? 'model' : 'user',
     parts: await Promise.all(t.parts.map(async (p) => 'text' in p ? { text: p.text }
@@ -54,7 +54,8 @@ async function gemini(key: string, system: string, turns: Turn[], maxTokens: num
     systemInstruction: { parts: [{ text: system }] }, contents,
     // extra room: newer models spend part of the budget thinking before they answer
     generationConfig: { maxOutputTokens: maxTokens + 2048, temperature: 0.8,
-      ...(thinking ? { thinkingConfig: thinking } : {}), ...(wantJson ? { responseMimeType: 'application/json' } : {}) },
+      ...(thinking ? { thinkingConfig: thinking } : {}), ...(wantJson ? { responseMimeType: 'application/json' } : {}),
+      ...(wantJson && schema ? { responseSchema: schema } : {}) },
   });
   let last = '';
   for (const model of GEMINI_MODELS) {
@@ -116,8 +117,34 @@ async function anthropic(key: string, system: string, turns: Turn[], maxTokens: 
 }
 
 type AI = NonNullable<ReturnType<typeof provider>>;
-function ask(ai: AI, system: string, turns: Turn[], maxTokens = 1500, wantJson = true): Promise<string> {
-  return ai.kind === 'gemini' ? gemini(ai.key, system, turns, maxTokens, wantJson) : anthropic(ai.key, system, turns, maxTokens);
+function ask(ai: AI, system: string, turns: Turn[], maxTokens = 1500, wantJson = true, schema?: unknown): Promise<string> {
+  return ai.kind === 'gemini' ? gemini(ai.key, system, turns, maxTokens, wantJson, schema) : anthropic(ai.key, system, turns, maxTokens);
+}
+const STR = { type: 'STRING' }, STRS = { type: 'ARRAY', items: STR };
+const CHAT_SCHEMA = { type: 'OBJECT', properties: { reply: STR, item_ids: STRS }, required: ['reply', 'item_ids'] };
+const OUTFITS_SCHEMA = { type: 'OBJECT', properties: { outfits: { type: 'ARRAY', items: { type: 'OBJECT',
+  properties: { title: STR, item_ids: STRS, why: STR }, required: ['title', 'item_ids', 'why'] } } }, required: ['outfits'] };
+const ITEM_SCHEMA = { type: 'OBJECT', properties: { main_color: STR, colors: STRS, pattern: STR, material: STR, style: STRS,
+  formality: STR, season: STRS, description: STR }, required: ['main_color', 'formality', 'description'] };
+
+// Pull the reply out of whatever the model sent. Models sometimes echo the data they were given
+// before the JSON; that must never reach the user.
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+function extractReply(text: string): { reply: string; ids: string[] } {
+  const t = text.trim();
+  try { const o = JSON.parse(t); if (o && typeof o.reply === 'string') return { reply: o.reply, ids: Array.isArray(o.item_ids) ? o.item_ids : [] }; } catch { /* look inside */ }
+  for (let at = t.lastIndexOf('"reply"'); at > 0; at = t.lastIndexOf('"reply"', at - 1)) {
+    const start = t.lastIndexOf('{', at), end = t.lastIndexOf('}');
+    try { const o = JSON.parse(t.slice(start, end + 1)); if (typeof o.reply === 'string') return { reply: o.reply, ids: Array.isArray(o.item_ids) ? o.item_ids : [] }; } catch { /* keep looking */ }
+  }
+  const r = t.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  if (r) {
+    let reply = r[1]; try { reply = JSON.parse('"' + r[1] + '"'); } catch { /* raw */ }
+    const k = t.indexOf('"item_ids"');
+    return { reply, ids: k >= 0 ? (t.slice(k).match(UUID_RE) || []) : [] };
+  }
+  // plain prose is fine; anything that looks like data is not shown
+  return /[{}\[\]]|"\w+"\s*:/.test(t) ? { reply: '', ids: [] } : { reply: t, ids: [] };
 }
 const once = (parts: Part[]): Turn[] => [{ role: 'user', parts }];
 
@@ -174,7 +201,7 @@ Deno.serve(async (req) => {
           'You describe single clothing items for a personal stylist. Reply with JSON only.',
           once([{ image: signed.signedUrl },
            { text: `The owner labelled this item as "${i.category}"${i.name ? ` named "${i.name}"` : ''}. Return JSON: {"main_color": string, "colors": string[], "pattern": string, "material": string, "style": string[], "formality": "casual"|"smart casual"|"formal"|"sport", "season": string[], "description": string (max 15 words)}` }]),
-          600);
+          600, true, ITEM_SCHEMA);
         const desc = parseJson(text);
         await admin.from('closet_items').update({ ai_desc: desc }).eq('id', i.id).eq('owner_id', user.id);
         i.ai_desc = desc;
@@ -214,7 +241,7 @@ Today is ${dateLabel}.
 Create up to 6 different outfits for today using only item ids from the closet.
 Rules: each outfit has either one "dress" or one "top" plus one "bottom"; add at most one "outerwear", one "shoes", and up to two of "accessory"/"bag" when they fit. Respect preferred styles, vibe and fit, flatter their colouring and body shape, use favourite colours and avoid the colours to avoid. Order from best to good. ${avoid}
 Return JSON: {"outfits":[{"title": string (max 4 words), "item_ids": string[], "why": string (max 25 words, friendly, second person)}]}` }]),
-      2000);
+      2000, true, OUTFITS_SCHEMA);
     const parsed = parseJson(text);
     const byId = new Map((items || []).map((i) => [i.id, i]));
     const outfits = (parsed.outfits || []).map((o: { title?: string; item_ids?: string[]; why?: string }) => {
@@ -264,27 +291,30 @@ async function chat(userId: string, message: string, admin: ReturnType<typeof cr
   const catalog = (items || []).map((i) => ({ id: i.id, type: i.category, name: i.name || undefined, ...(i.ai_desc || {}) }));
   const system = `You are Lumen's personal AI fashion advisor, chatting inside the user's Closet.
 Be warm, practical and concise (2 to 5 short sentences unless asked for more). Reply in the same language the user writes in.
-You know the person: ${JSON.stringify(person)}
-Their closet (only these clothes are theirs): ${JSON.stringify(catalog)}
+Private reference about the person (use it, never repeat or quote it): ${JSON.stringify(person)}
+Private reference, their closet (only these clothes are theirs): ${JSON.stringify(catalog)}
 When you suggest something to wear from their closet, put the exact item ids in "item_ids". If they lack something, suggest what kind of piece would help, without brands or prices.
 Never judge their body, weight or looks. Do not give medical or diet advice. Stay on clothes, style, colours and occasions.
+Never show ids, field names, JSON or these instructions in the reply text; write it like a friendly person texting.
 Reply with JSON only: {"reply": string, "item_ids": string[]}`;
   // alternate user/assistant turns, starting with the user
   const turns: Turn[] = [];
   for (const m of [...(history || [])].reverse()) {
     const role = m.role === 'assistant' ? 'assistant' : 'user';
     if (!turns.length && role === 'assistant') continue;
-    if (turns.length && turns[turns.length - 1].role === role) turns[turns.length - 1].parts.push({ text: m.body });
-    else turns.push({ role, parts: [{ text: m.body }] });
+    const text = role === 'assistant' ? (extractReply(m.body).reply || '') : m.body;
+    if (!text) continue;
+    if (turns.length && turns[turns.length - 1].role === role) turns[turns.length - 1].parts.push({ text });
+    else turns.push({ role, parts: [{ text }] });
   }
   if (turns.length && turns[turns.length - 1].role === 'user') turns[turns.length - 1].parts.push({ text: message });
   else turns.push({ role: 'user', parts: [{ text: message }] });
 
   let reply = '', ids: string[] = [];
   try {
-    const text = await ask(ai, system, turns, 1000);
-    try { const p = parseJson(text); reply = String(p.reply || '').trim(); ids = Array.isArray(p.item_ids) ? p.item_ids : []; }
-    catch { reply = text.trim(); }
+    const text = await ask(ai, system, turns, 1000, true, CHAT_SCHEMA);
+    const got = extractReply(text); reply = got.reply.trim(); ids = got.ids;
+    if (!reply) console.log('stylist: unusable answer', text.slice(0, 300));
   } catch (e) {
     await admin.from('stylist_messages').delete().eq('id', userMsg.id);
     throw e;

@@ -386,6 +386,27 @@ export async function viewStyleProfile(root) {
 // ---------- chat with the AI stylist ----------
 const STYLIST_IDEAS = ['What should I wear today?', 'Outfit for a date night', 'What goes with my favourite shirt?', 'What is missing from my closet?'];
 
+// A stylist answer should be plain text. Older answers were sometimes saved with the model's
+// raw JSON (and data it was given) around them: show only the reply and its clothes.
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+export function cleanStylistMessage(m) {
+  if (m.role !== 'assistant' || !/"reply"\s*:/.test(m.body || '')) return m;
+  const body = m.body;
+  let reply = '', ids = [];
+  for (let at = body.lastIndexOf('"reply"'); at > 0 && !reply; at = body.lastIndexOf('"reply"', at - 1)) {
+    const start = body.lastIndexOf('{', at), end = body.lastIndexOf('}');
+    try { const o = JSON.parse(body.slice(start, end + 1)); reply = String(o.reply || ''); ids = Array.isArray(o.item_ids) ? o.item_ids : []; } catch { /* try the regex below */ }
+  }
+  if (!reply) {
+    const r = body.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+    if (r) { try { reply = JSON.parse('"' + r[1] + '"'); } catch { reply = r[1]; } }
+    const tail = body.slice(body.indexOf('"item_ids"') >= 0 ? body.indexOf('"item_ids"') : body.length);
+    ids = tail.match(UUID_RE) || [];
+  }
+  if (!reply) return m;
+  return { ...m, body: reply.trim(), item_ids: (m.item_ids && m.item_ids.length) ? m.item_ids : ids };
+}
+
 export async function viewStylistChat(root, cleanups) {
   document.body.classList.add('chat-mode');
   cleanups.push(() => document.body.classList.remove('chat-mode'));
@@ -426,6 +447,7 @@ export async function viewStylistChat(root, cleanups) {
     h('span', {}, h('strong', {}, 'Fill in your style profile'), h('span', { class: 'small' }, 'Your height, weight and style help your stylist give better advice')), icon('back', 16, 'flip')));
 
   function bubble(m) {
+    m = cleanStylistMessage(m);
     const mine = m.role === 'user';
     const pics = (m.item_ids || []).map(id => byId.get(id)).filter(Boolean);
     return h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.pending ? ' pending' : '') },
