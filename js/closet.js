@@ -330,6 +330,8 @@ export async function viewClosetAll(root) {
 const STYLES = ['Casual', 'Classic', 'Streetwear', 'Sporty', 'Elegant', 'Minimalist', 'Bohemian', 'Modest', 'Vintage', 'Business'];
 const VIBES = ['Calm', 'Bold', 'Romantic', 'Edgy', 'Fresh', 'Cozy', 'Playful', 'Confident'];
 const HAIR = ['Black', 'Dark brown', 'Light brown', 'Blonde', 'Red', 'Auburn', 'Gray', 'Dyed'];
+const HAIR_LENGTH = ['Shaved', 'Very short', 'Short', 'Chin length', 'Shoulder length', 'Long', 'Very long'];
+const HAIR_TEXTURE = ['Straight', 'Wavy', 'Curly', 'Coily', 'Braids', 'Locs'];
 const EYES = ['Dark brown', 'Brown', 'Hazel', 'Green', 'Blue', 'Gray'];
 const SKIN = ['Fair', 'Light', 'Medium', 'Olive', 'Tan', 'Deep'];
 const SHAPES = ['Rectangle', 'Triangle', 'Inverted triangle', 'Hourglass', 'Oval'];
@@ -388,7 +390,7 @@ export async function viewStyleProfile(root) {
       h('div', { class: 'sp-photo-img' + (src ? '' : ' empty') }, src ? h('img', { src, alt: '' }) : icon('user', 34)),
       h('div', { class: 'col gap-s' },
         h('strong', {}, 'Your photo (optional)'),
-        h('span', { class: 'small muted' }, 'Helps the stylist match colours to your hair and skin. Only you and the stylist see it.'),
+        h('span', { class: 'small muted' }, 'Helps the stylist match colours to your hair and skin, and copy your hairstyle onto your outfit looks. Only you and the stylist see it.'),
         h('div', { class: 'row gap-s wrap' },
           h('button', { type: 'button', class: 'btn ghost small', onclick: async () => {
             const f = await openCamera('photo'); if (!f) return;
@@ -407,7 +409,7 @@ export async function viewStyleProfile(root) {
     let uploaded = null;
     try {
       busy(save, true, 'Saving...');
-      const row = { height_cm: hcm, weight_kg: wkg, styles: v.styles, vibes: v.vibes, hair_color: v.hair_color || null,
+      const row = { height_cm: hcm, weight_kg: wkg, styles: v.styles, vibes: v.vibes, hair_color: v.hair_color || null, hair_length: v.hair_length || null, hair_texture: v.hair_texture || null,
         eye_color: v.eye_color || null, skin_tone: v.skin_tone || null, body_shape: v.body_shape || null, fit: v.fit || null,
         fav_colors: v.fav_colors, avoid_colors: v.avoid_colors };
       if (newPhoto) { uploaded = await uploadFile(newPhoto); row.photo_path = uploaded; }
@@ -439,6 +441,8 @@ export async function viewStyleProfile(root) {
       section('Preferred style', 'Pick as many as you like', chips(STYLES, 'styles')),
       section('Vibe', 'How you want to feel', chips(VIBES, 'vibes')),
       section('Hair colour', null, chips(HAIR, 'hair_color', false)),
+      section('Hair length', 'Used for your outfit looks', chips(HAIR_LENGTH, 'hair_length', false)),
+      section('Hair texture', null, chips(HAIR_TEXTURE, 'hair_texture', false)),
       section('Eye colour', null, chips(EYES, 'eye_color', false)),
       section('Skin tone', null, chips(SKIN, 'skin_tone', false)),
       section('Body shape', 'Optional', chips(SHAPES, 'body_shape', false)),

@@ -135,7 +135,7 @@ const FACE_SCHEMA = { type: 'OBJECT', properties: {
   contrast: { type: 'STRING', enum: ['low', 'medium', 'high'] }, season: STR,
   summary: STR, best_colors: SWATCHES, best_neutrals: SWATCHES, avoid_colors: SWATCHES, beauty_colors: SWATCHES, metals: STR,
   necklines: STRS, hair: STRS, hair_colors: STRS, glasses: STRS, earrings: STRS, necklaces: STRS, hats_scarves: STRS,
-  patterns: STRS, beauty: STRS, avoid_tips: STRS, combos: STRS,
+  patterns: STRS, beauty: STRS, avoid_tips: STRS, combos: STRS, hair_now: STR,
 }, required: ['face_found'] };
 const ITEM_SCHEMA = { type: 'OBJECT', properties: { main_color: STR, colors: STRS, pattern: STR, material: STR, style: STRS,
   formality: STR, season: STRS, description: STR }, required: ['main_color', 'formality', 'description'] };
@@ -440,6 +440,7 @@ Be generous and specific: this is a full consultation, not a teaser. Every tip n
 - beauty: 5 tips for ${beautyKind}.
 - avoid_tips: 5 things that fight this face shape or colouring (cuts, necklines, frames, shades), each with the reason.
 - combos: 4 ready colour combinations from their palette, such as "camel coat + rust knit + cream jeans".
+- hair_now: describe their current hair in English for an illustrator, max 25 words: length, texture, colour, parting, fringe and how it is styled (for example "long, softly wavy dark brown hair with a middle part and face-framing layers").
 - summary: 2 or 3 warm, personal sentences speaking to them directly${firstName ? ` (their name is ${firstName})` : ''}: what stands out about their colouring and the one thing to try first.
 Strict rules:
 - Never rate or comment on attractiveness, weight, age, skin conditions, or guess race, ethnicity or religion. Only shape, colouring and style.
@@ -472,6 +473,7 @@ Return JSON only.`;
     necklines: tips(result.necklines), hair: tips(result.hair), hair_colors: tips(result.hair_colors), glasses: tips(result.glasses),
     earrings: tips(result.earrings), necklaces: tips(result.necklaces), hats_scarves: tips(result.hats_scarves), patterns: tips(result.patterns),
     beauty: tips(result.beauty), avoid_tips: tips(result.avoid_tips), combos: tips(result.combos), lang,
+    hair_now: String(result.hair_now || '').slice(0, 300),
   } : { type: 'face', face_found: false, lang };
   const summary = String((ok ? result.summary : result.problem) || '').trim().slice(0, 1200)
     || (ok ? 'Here is your face reading.' : 'I could not see one clear face in that photo. Try a selfie facing the camera in daylight, with your hair off your face.');
@@ -576,24 +578,46 @@ function describeItem(i: { category: string; name?: string | null; ai_desc?: Rec
 async function outfitLook(userId: string, body: { item_ids?: unknown; refs?: unknown; again?: boolean }, admin: ReturnType<typeof createClient>) {
   const ids = [...new Set((Array.isArray(body.item_ids) ? body.item_ids : []).map(String))].slice(0, 8);
   if (!ids.length) return json({ error: 'bad_outfit', message: 'Pick an outfit first.' }, 400);
-  const [{ data: items }, { data: profile }, { data: priv }] = await Promise.all([
+  const [{ data: items }, { data: profile }, { data: priv }, { data: faceRow }] = await Promise.all([
     admin.from('closet_items').select('id,category,name,ai_desc').eq('owner_id', userId).in('id', ids),
-    admin.from('style_profiles').select('height_cm,weight_kg,body_shape,skin_tone,hair_color,fit').eq('user_id', userId).maybeSingle(),
+    admin.from('style_profiles').select('height_cm,weight_kg,body_shape,hair_color,hair_length,hair_texture,hair_desc,photo_path').eq('user_id', userId).maybeSingle(),
     admin.from('user_private').select('gender').eq('user_id', userId).maybeSingle(),
+    admin.from('face_readings').select('result').eq('user_id', userId).maybeSingle(),
   ]);
   if (!items?.length || items.length !== ids.length) return json({ error: 'bad_outfit', message: 'Some of these clothes are no longer in your closet.' }, 400);
   if (!profile) return json({ error: 'no_profile', message: 'Add your height, weight and body shape in your style profile so your stylist can show the look on your body type.' }, 400);
 
   const g = String(priv?.gender || '').toLowerCase();
-  const person = /^(male|man|m)$/.test(g) ? 'man' : /^(female|woman|f)$/.test(g) ? 'woman' : 'person';
+  const person = /^(male|man|m)$/.test(g) ? 'male' : /^(female|woman|f)$/.test(g) ? 'female' : 'androgynous';
   const h = Number(profile.height_cm), w = Number(profile.weight_kg);
   const bmi = w / Math.pow(h / 100, 2);
   const build = bmi < 18.5 ? 'slim, slender' : bmi < 25 ? 'average, healthy' : bmi < 30 ? 'curvy, fuller' : 'plus-size, full-figured';
   const heightWord = h < 155 ? 'petite' : h < 165 ? 'average-height' : h < 178 ? 'tall' : 'very tall';
-  const skin = String(profile.skin_tone || '').trim(), hair = String(profile.hair_color || '').trim();
-  const bodyText = `a ${heightWord} adult ${person}, ${h} cm tall and ${w} kg, with a ${build} build${profile.body_shape ? ` and ${profile.body_shape} body shape` : ''}${skin ? `, ${skin} skin` : ''}${hair ? `, ${hair} hair` : ''}`;
 
-  const key = await sha(JSON.stringify([ids.slice().sort(), h, w, profile.body_shape, person, skin, hair]));
+  // Hair, best source first: their profile photo, their face-reading selfie, then what they picked in the profile
+  let hair = String(profile.hair_desc || '').trim();
+  if (!hair && profile.photo_path) {
+    const ai = provider();
+    const { data: signed } = await admin.storage.from('media').createSignedUrl(profile.photo_path, 300);
+    if (ai && signed?.signedUrl) {
+      try {
+        hair = (await ask(ai, 'You describe hair for a fashion illustrator. Plain text, English, one line, max 25 words. Only the hair: length, texture, colour, parting, fringe, styling. If no hair is visible, answer: none.',
+          once([{ image: signed.signedUrl }, { text: 'Describe this person\'s hair.' }]), 120, false)).trim().replace(/^"|"$/g, '').slice(0, 300);
+        if (/^none\.?$/i.test(hair)) hair = '';
+        if (hair) await admin.from('style_profiles').update({ hair_desc: hair }).eq('user_id', userId);
+      } catch (_) { hair = ''; }
+    }
+  }
+  if (!hair && faceRow?.result?.hair_now) hair = String(faceRow.result.hair_now);
+  if (!hair) {
+    const len = String(profile.hair_length || '').toLowerCase(), tex = String(profile.hair_texture || '').toLowerCase();
+    const col = String(profile.hair_color || '').toLowerCase();
+    hair = len === 'shaved' ? `a closely shaved head${col && col !== 'dyed' ? ` with ${col} stubble` : ''}`
+      : [len || (person === 'male' ? 'short' : 'long'), tex, col && col !== 'dyed' ? col : (col === 'dyed' ? 'dyed' : 'dark brown'), 'hair'].filter(Boolean).join(' ');
+  }
+  const bodyText = `${heightWord} ${person} proportions of someone ${h} cm tall weighing ${w} kg, a ${build} build${profile.body_shape ? `, ${profile.body_shape} body shape` : ''}`;
+
+  const key = await sha(JSON.stringify(['v2-mannequin', ids.slice().sort(), h, w, profile.body_shape, person, hair]));
   // file name: <key>.<c|g>.jpg (c = Cloudflare, g = Gemini)
   if (!body.again) {
     const { data: hit } = await admin.storage.from('media').list(`${userId}/looks`, { search: key, limit: 1 });
@@ -625,11 +649,15 @@ async function outfitLook(userId: string, body: { item_ids?: unknown; refs?: unk
   }
   const shown = refs.map((r, n) => `image ${n} is the ${r.label}`).join('; ');
   const others = items.filter((i) => !refs.some((r) => r.id === i.id)).map(describeItem);
-  const prompt = `Full-body fashion photo of ${bodyText}, wearing this exact outfit${refs.length ? `: ${shown}` : ''}${others.length ? `${refs.length ? ', plus' : ':'} ${others.join(', ')}` : ''}. `
-    + 'Copy every garment faithfully from its reference image: same colour, pattern, fabric, cut, length and details, worn together naturally on the body. '
-    + (items.some((i) => i.category === 'shoes') ? '' : 'The outfit has no shoes listed, so add simple, neutral shoes that suit it. ')
-    + 'Head to toe with the feet visible, relaxed natural standing pose, calm friendly expression, plain warm light-grey studio wall, soft daylight, realistic fashion photography, sharp focus. '
-    + 'Show this body type accurately and respectfully, not idealised, slimmed or exaggerated. Fully dressed, modest pose. No text, no logos, no watermark.';
+  const prompt = 'Fashion lookbook product image. One faceless mannequin-style figure: smooth matte porcelain-white skin and a completely blank, '
+    + 'featureless oval face with no eyes, no nose and no mouth, like a high-end display mannequin. '
+    + `The figure wears realistic human hair: ${hair}. Body: ${bodyText}, shown accurately, not slimmed or exaggerated. `
+    + `It is wearing this exact outfit${refs.length ? `: ${shown}` : ''}${others.length ? `${refs.length ? ', plus' : ':'} ${others.join(', ')}` : ''}. `
+    + 'Copy every garment faithfully from its reference image: same colour, pattern, fabric, cut, length and details, layered and worn naturally. '
+    + (items.some((i) => i.category === 'shoes') ? '' : 'No shoes are listed, so add simple neutral shoes that suit the outfit. ')
+    + 'Full body from the top of the hair to the shoes, centred, standing in a relaxed street-style pose, one hand lightly touching the hair or holding the bag. '
+    + 'Plain soft light-grey seamless studio background, soft natural shadow on the floor, clean high-end e-commerce photography, sharp detail on the clothes. '
+    + 'Fully dressed. No real face, no text, no logo, no watermark.';
 
   let img = null as null | { mime: string; bytes: Uint8Array; source: string };
   if (canCF) img = await cloudflareImage(prompt, refs);

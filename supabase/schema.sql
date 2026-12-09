@@ -1444,3 +1444,19 @@ alter table public.face_readings enable row level security;
 create policy "own face reading read" on public.face_readings for select to authenticated using (user_id = (select auth.uid()));
 create policy "own face reading delete" on public.face_readings for delete to authenticated using (user_id = (select auth.uid()));
 alter table public.stylist_messages add column card jsonb;
+
+-- Hair for outfit looks: length and texture chosen by the user, plus a description read from their photo
+alter table public.style_profiles
+  add column hair_length text check (char_length(hair_length) <= 30),
+  add column hair_texture text check (char_length(hair_texture) <= 30),
+  add column hair_desc text check (char_length(hair_desc) <= 300);
+grant update (hair_length, hair_texture) on public.style_profiles to authenticated;
+create or replace function public.style_profiles_touch() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  new.updated_at := now();
+  if tg_op = 'INSERT' then new.ai_notes := null; new.hair_desc := null;
+  elsif new.photo_path is distinct from old.photo_path then new.ai_notes := null; new.hair_desc := null;
+  end if;
+  return new;
+end $$;
