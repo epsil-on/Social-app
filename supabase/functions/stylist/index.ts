@@ -627,6 +627,7 @@ async function outfitLook(userId: string, body: { item_ids?: unknown; refs?: unk
   const others = items.filter((i) => !refs.some((r) => r.id === i.id)).map(describeItem);
   const prompt = `Full-body fashion photo of ${bodyText}, wearing this exact outfit${refs.length ? `: ${shown}` : ''}${others.length ? `${refs.length ? ', plus' : ':'} ${others.join(', ')}` : ''}. `
     + 'Copy every garment faithfully from its reference image: same colour, pattern, fabric, cut, length and details, worn together naturally on the body. '
+    + (items.some((i) => i.category === 'shoes') ? '' : 'The outfit has no shoes listed, so add simple, neutral shoes that suit it. ')
     + 'Head to toe with the feet visible, relaxed natural standing pose, calm friendly expression, plain warm light-grey studio wall, soft daylight, realistic fashion photography, sharp focus. '
     + 'Show this body type accurately and respectfully, not idealised, slimmed or exaggerated. Fully dressed, modest pose. No text, no logos, no watermark.';
 
