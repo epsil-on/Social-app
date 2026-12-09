@@ -545,7 +545,7 @@ async function cloudflareImage(prompt: string, refs: Ref[]) {
   const form = new FormData();
   form.append('prompt', prompt);
   form.append('width', '768');
-  form.append('height', '1024');
+  form.append('height', '1152');
   refs.slice(0, 4).forEach((r, n) => form.append(`input_image_${n}`, new Blob([b64bytes(r.data)], { type: r.mime }), `ref${n}.jpg`));
   for (let attempt = 0; attempt < 2; attempt++) {
     const t0 = Date.now();
@@ -581,7 +581,7 @@ async function geminiImage(key: string, prompt: string, refs: Ref[]) {
       r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model.trim()}:generateContent`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({ contents: [{ role: 'user', parts }],
-          generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '3:4' } } }),
+          generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '2:3' } } }),
         signal: AbortSignal.timeout(70000),
       });
     } catch (_) { console.log(`look: ${model} timed out`); continue; }
@@ -608,6 +608,28 @@ function describeItem(i: { category: string; name?: string | null; ai_desc?: Rec
   const kind: Record<string, string> = { top: 'top', bottom: 'trousers or skirt', dress: 'dress', outerwear: 'jacket or coat', shoes: 'shoes', bag: 'bag', accessory: 'accessory', sport: 'sportswear' };
   return `${kind[i.category] || i.category}${bits.length ? ` (${[...new Set(bits)].join(', ')})` : ''}`;
 }
+
+// The look picture's wording. A copy saved in app_settings (key "look_prompt", server only) takes
+// precedence, so the style can be tuned without a new release. Placeholders: {person} {hair} {body}
+// {outfit} {fixes} {pose}. Changing the wording makes new pictures (it is part of the saved key).
+const LOOK_TEMPLATE = 'Full-body fashion lookbook photo in the style of a Xiaohongshu outfit-of-the-day post, shot in a bright studio. '
+  + 'A young {person} figure with smooth matte porcelain-white skin, like a real person sculpted in white porcelain: '
+  + 'a realistic slender fashion-model body with elongated proportions, a small head, long legs, narrow shoulders and natural relaxed posture. '
+  + 'The head has a smooth egg-shaped, completely blank matte white face: no eyes, no nose, no mouth, no makeup, no mannequin seams or joints anywhere. '
+  + 'Real, glossy human hair: {hair}, soft and voluminous, with thin strands falling across the blank face and over the shoulders. '
+  + 'Build: {body}. '
+  + 'Outfit: {outfit}. Every garment is copied exactly from its photo: same colour, print, graphics, fabric, texture, fit and length, '
+  + 'worn with relaxed street-style styling (oversized pieces stay oversized, wide trousers pool slightly over the shoes, jackets hang open or slip off one shoulder). {fixes}'
+  + 'Pose: {pose}, natural and candid like a street-style photo, head tilted slightly. '
+  + 'Very light, almost white pale grey seamless backdrop (#EEEEF0), flat, soft, even studio lighting with no sun streaks or light patches, only a faint soft shadow under the feet. '
+  + 'Vertical framing: the figure fills the frame from just above the head to just below the shoes. '
+  + 'Photorealistic, crisp fabric detail, 85 mm lens. No text, no watermark, no logo, no frame.';
+const POSES = [
+  'one hand in the trouser pocket, the other arm relaxed, weight on one leg',
+  'one hand lifted lightly to the hair, a slight shift of the hips',
+  'standing relaxed with both hands in the pockets, one knee softly bent',
+  'one hand at the collar, the other relaxed, a small step forward',
+];
 
 async function outfitLook(userId: string, body: { item_ids?: unknown; refs?: unknown; again?: boolean }, admin: ReturnType<typeof createClient>) {
   const ids = [...new Set((Array.isArray(body.item_ids) ? body.item_ids : []).map(String))].slice(0, 8);
@@ -651,7 +673,9 @@ async function outfitLook(userId: string, body: { item_ids?: unknown; refs?: unk
   }
   const bodyText = `${heightWord} ${person} proportions of someone ${h} cm tall weighing ${w} kg, a ${build} build${profile.body_shape ? `, ${profile.body_shape} body shape` : ''}`;
 
-  const key = await sha(JSON.stringify(['v3-lookbook', ids.slice().sort(), h, w, profile.body_shape, person, hair]));
+  const { data: tplRow } = await admin.from('app_settings').select('value').eq('key', 'look_prompt').maybeSingle();
+  const template = String(tplRow?.value || LOOK_TEMPLATE);
+  const key = await sha(JSON.stringify(['v4', template, ids.slice().sort(), h, w, profile.body_shape, person, hair]));
   // file name: <key>.<c|g>.jpg (c = Cloudflare, g = Gemini)
   if (!body.again) {
     const { data: hit } = await admin.storage.from('media').list(`${userId}/looks`, { search: key, limit: 1 });
@@ -684,21 +708,15 @@ async function outfitLook(userId: string, body: { item_ids?: unknown; refs?: unk
   const shown = refs.map((r, n) => `image ${n} is the ${r.label}`).join('; ');
   const others = items.filter((i) => !refs.some((r) => r.id === i.id)).map(describeItem);
   const hasBag = items.some((i) => i.category === 'bag');
-  const prompt = 'Outfit inspiration lookbook photo in the style of a Korean fashion e-commerce flat studio shot. '
-    + 'A stylised fashion figure with glossy porcelain-white mannequin skin and a smooth, blank, faceless white face '
-    + '(only the faintest hint of nose and chin, no eyes, no mouth), long elegant limbs, standing full length. '
-    + `Real, natural human hair: ${hair}, falling naturally around the face and shoulders with a few loose strands. `
-    + `The figure's build follows ${bodyText}, kept elegant and natural. `
-    + `Outfit, worn exactly as in the reference photos${refs.length ? ` (${shown})` : ''}${others.length ? `${refs.length ? ', plus' : ':'} ${others.join(', ')}` : ''}. `
-    + 'Every garment keeps its real colour, fabric, texture, cut, length and details, and is styled the way a fashion editor would: '
-    + 'jackets worn open or slightly off the shoulder, tops tucked or layered, sleeves pushed naturally, boots or shoes clearly visible. '
-    + (items.some((i) => i.category === 'shoes') ? '' : 'No shoes are listed, so add simple shoes that suit the outfit. ')
-    + (items.some((i) => ['top', 'dress', 'sport'].includes(i.category)) ? '' : 'No top is listed, so add a plain fitted top under the jacket. ')
+  const outfit = `${refs.length ? shown : ''}${others.length ? `${refs.length ? '; plus ' : ''}${others.join(', ')}` : ''}`;
+  const fixes = (items.some((i) => i.category === 'shoes') ? '' : 'No shoes are listed, so add simple sneakers that suit the outfit. ')
+    + (items.some((i) => ['top', 'dress', 'sport'].includes(i.category)) ? '' : 'No top is listed, so add a plain fitted top. ')
     + (items.some((i) => ['bottom', 'dress', 'sport'].includes(i.category)) ? '' : 'No bottoms are listed, so add simple trousers that suit the outfit. ')
-    + `Relaxed, confident street-style pose with the weight on one leg, ${hasBag ? 'the bag on the shoulder or in one hand' : 'one hand raised lightly to the hair or collar'}. `
-    + (items.some((i) => ['bag', 'accessory'].includes(i.category)) ? '' : 'No bag and no extra accessories. ')
-    + 'Pure clean white to very light grey studio background, soft even light, a very soft shadow under the feet, the figure centred with space around it, '
-    + 'crisp high-resolution detail on the clothes. No text, no logo, no watermark, no frame.';
+    + (items.some((i) => ['bag', 'accessory'].includes(i.category)) ? '' : 'No bag and no extra accessories. ');
+  const pose = hasBag ? 'the bag carried on the shoulder or in one hand, the other hand relaxed, weight on one leg'
+    : POSES[parseInt(key.slice(0, 2), 16) % POSES.length];
+  const fill: Record<string, string> = { person: person === 'androgynous' ? 'person' : person === 'male' ? 'man' : 'woman', hair, body: bodyText, outfit, fixes, pose };
+  const prompt = template.replace(/\{(\w+)\}/g, (m, k) => fill[k] ?? m);
 
   let img = null as null | { mime: string; bytes: Uint8Array; source: string };
   if (canCF) img = await cloudflareImage(prompt, refs);
