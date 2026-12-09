@@ -26,7 +26,7 @@ function makeOutfit(items, rnd) {
   outfit.push(pickOne(['shoes']), pickOne(['accessory', 'bag']));
   return outfit.filter(Boolean);
 }
-function suggestions(items, count = 6) {
+function suggestions(items, count = 8) {
   const d = new Date();
   const base = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
   const seen = new Set(), out = [];

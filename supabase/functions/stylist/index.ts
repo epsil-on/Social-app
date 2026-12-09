@@ -214,7 +214,8 @@ Deno.serve(async (req) => {
 
     // Cached outfits for the day
     const { data: cached } = await admin.from('closet_suggestions').select('*').eq('user_id', user.id).eq('day', day).maybeSingle();
-    if (cached && !force) return json({ outfits: cached.outfits, cached: true, generations: cached.generations });
+    // a saved day with only a few outfits (older versions) is rebuilt instead of reused
+    if (cached && !force && (cached.outfits || []).length >= 5) return json({ outfits: cached.outfits, cached: true, generations: cached.generations });
     if (cached && cached.generations >= MAX_GENERATIONS_PER_DAY) return json({ error: 'limit', message: 'You have reached today\'s limit of new ideas. Try again tomorrow.' }, 429);
 
     const ai = provider();
@@ -263,8 +264,11 @@ Deno.serve(async (req) => {
       }
     }
 
-    // 3) Build outfits from what they own
-    const catalog = (items || []).map((i) => ({ id: i.id, type: i.category, name: i.name || undefined, ...(i.ai_desc || {}) }));
+    // 3) Build outfits from what they own. Items get short codes (i1, i2...): the light model
+    //    copies those reliably, while long ids often came back mistyped and outfits were lost.
+    const code = new Map<string, string>(), real = new Map<string, string>();
+    (items || []).forEach((i, n) => { code.set(i.id, `i${n + 1}`); real.set(`i${n + 1}`, i.id); });
+    const catalog = (items || []).map((i) => ({ id: code.get(i.id), type: i.category, name: i.name || undefined, ...(i.ai_desc || {}) }));
     const person = {
       gender: priv?.gender || 'not given', height_cm: profile.height_cm, weight_kg: Number(profile.weight_kg),
       preferred_styles: profile.styles, vibe: profile.vibes, hair_color: profile.hair_color, eye_color: profile.eye_color,
@@ -273,25 +277,53 @@ Deno.serve(async (req) => {
       face_reading: faceR ? { face_shape: faceR.face_shape, season: faceR.season, flattering_colors: faceR.best_colors?.map((c: { name: string }) => c.name), colors_that_wash_them_out: faceR.avoid_colors?.map((c: { name: string }) => c.name), necklines: faceR.necklines } : undefined,
     };
     const dateLabel = new Date(day + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', month: 'long', day: 'numeric' });
-    const avoid = force && cached ? `Avoid repeating these earlier combinations: ${JSON.stringify((cached.outfits || []).map((o: { item_ids: string[] }) => o.item_ids))}.` : '';
+    const earlier = (cached?.outfits || []).map((o: { item_ids: string[] }) => o.item_ids.map((id) => code.get(id)).filter(Boolean));
+    const avoid = force && cached ? `Avoid repeating these earlier combinations: ${JSON.stringify(earlier)}.` : '';
     const text = await ask(ai,
       'You are a warm, practical personal fashion advisor. You only use clothes the person owns. Reply with JSON only.',
       once([{ text:
 `Person: ${JSON.stringify(person)}
 Their closet: ${JSON.stringify(catalog)}
 Today is ${dateLabel}.
-Create up to 6 different outfits for today using only item ids from the closet.
+Create 8 different outfits for today using only the item ids from the closet (like \"i3\"). Vary them: use as many different tops, bottoms and dresses as you can, and never repeat the same combination.
 Rules: each outfit has either one "dress" or one "top" plus one "bottom"; add at most one "outerwear", one "shoes", and up to two of "accessory"/"bag" when they fit. Respect preferred styles, vibe and fit, flatter their colouring and body shape, use favourite colours and avoid the colours to avoid. Order from best to good. ${avoid}
 Return JSON: {"outfits":[{"title": string (max 4 words), "item_ids": string[], "why": string (max 25 words, friendly, second person)}]}` }]),
       2000, true, OUTFITS_SCHEMA);
     const parsed = parseJson(text);
     const byId = new Map((items || []).map((i) => [i.id, i]));
-    const outfits = (parsed.outfits || []).map((o: { title?: string; item_ids?: string[]; why?: string }) => {
-      const ids = [...new Set((o.item_ids || []).filter((id) => byId.has(id)))];
+    const seen = new Set<string>(force ? (cached?.outfits || []).map((o: { item_ids: string[] }) => o.item_ids.slice().sort().join(',')) : []);
+    const outfits: { title: string; item_ids: string[]; why: string }[] = [];
+    for (const o of (parsed.outfits || []) as { title?: string; item_ids?: string[]; why?: string }[]) {
+      const ids = [...new Set((o.item_ids || []).map((c) => real.get(String(c).trim()) || String(c)).filter((id) => byId.has(id)))];
       const cats = ids.map((id) => byId.get(id)!.category);
       const valid = cats.includes('dress') || (cats.includes('top') && cats.includes('bottom'));
-      return valid ? { title: String(o.title || 'Outfit').slice(0, 40), item_ids: ids, why: String(o.why || '').slice(0, 200) } : null;
-    }).filter(Boolean).slice(0, 6);
+      const k = ids.slice().sort().join(',');
+      if (!valid || seen.has(k)) continue;
+      seen.add(k);
+      outfits.push({ title: String(o.title || 'Outfit').slice(0, 40), item_ids: ids, why: String(o.why || '').slice(0, 200) });
+    }
+    console.log(`outfits: stylist gave ${(parsed.outfits || []).length}, ${outfits.length} usable`);
+    // Top up from the closet so there are always plenty of choices
+    const pick = (cat: string[]) => (items || []).filter((i) => cat.includes(i.category));
+    const tops = pick(['top']), bottoms = pick(['bottom']), dresses = pick(['dress']), shoes = pick(['shoes']), outer = pick(['outerwear']), extras = pick(['bag', 'accessory']);
+    const daySeed = [...day].reduce((a, c) => a * 31 + c.charCodeAt(0), 7) + (cached?.generations || 0) * 101;
+    const bases: string[][] = [];
+    tops.forEach((t) => bottoms.forEach((b) => bases.push([t.id, b.id])));
+    dresses.forEach((d) => bases.push([d.id]));
+    for (let n = bases.length - 1; n > 0; n--) { const j = Math.abs((daySeed * (n + 3)) % (n + 1)); [bases[n], bases[j]] = [bases[j], bases[n]]; }
+    let k2 = 0;
+    for (const base of bases) {
+      if (outfits.length >= 8) break;
+      const ids = [...base];
+      if (shoes.length) ids.push(shoes[(k2 + daySeed) % shoes.length].id);
+      if (outer.length && k2 % 2 === 0) ids.push(outer[k2 % outer.length].id);
+      if (extras.length && k2 % 3 === 0) ids.push(extras[k2 % extras.length].id);
+      k2++;
+      const key = ids.slice().sort().join(',');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      outfits.push({ title: 'Mix and match', item_ids: ids, why: '' });
+    }
     if (!outfits.length) return json({ error: 'no_outfits', message: 'The stylist could not build an outfit from your closet yet. Add more items.' }, 422);
 
     const generations = (cached?.generations || 0) + 1;
@@ -617,7 +649,7 @@ async function outfitLook(userId: string, body: { item_ids?: unknown; refs?: unk
   }
   const bodyText = `${heightWord} ${person} proportions of someone ${h} cm tall weighing ${w} kg, a ${build} build${profile.body_shape ? `, ${profile.body_shape} body shape` : ''}`;
 
-  const key = await sha(JSON.stringify(['v2-mannequin', ids.slice().sort(), h, w, profile.body_shape, person, hair]));
+  const key = await sha(JSON.stringify(['v3-lookbook', ids.slice().sort(), h, w, profile.body_shape, person, hair]));
   // file name: <key>.<c|g>.jpg (c = Cloudflare, g = Gemini)
   if (!body.again) {
     const { data: hit } = await admin.storage.from('media').list(`${userId}/looks`, { search: key, limit: 1 });
@@ -649,18 +681,22 @@ async function outfitLook(userId: string, body: { item_ids?: unknown; refs?: unk
   }
   const shown = refs.map((r, n) => `image ${n} is the ${r.label}`).join('; ');
   const others = items.filter((i) => !refs.some((r) => r.id === i.id)).map(describeItem);
-  const prompt = 'Fashion lookbook product image. One faceless mannequin-style figure: smooth matte porcelain-white skin and a completely blank, '
-    + 'featureless oval face with no eyes, no nose and no mouth, like a high-end display mannequin. '
-    + `The figure wears realistic human hair: ${hair}. Body: ${bodyText}, shown accurately, not slimmed or exaggerated. `
-    + `It is wearing this exact outfit${refs.length ? `: ${shown}` : ''}${others.length ? `${refs.length ? ', plus' : ':'} ${others.join(', ')}` : ''}. `
-    + 'Copy every garment faithfully from its reference image: same colour, pattern, fabric, cut, length and details, layered and worn naturally. '
-    + (items.some((i) => i.category === 'shoes') ? '' : 'No shoes are listed, so add simple neutral shoes that suit the outfit. ')
-    + (items.some((i) => ['top', 'dress', 'sport'].includes(i.category)) ? '' : 'No top is listed, so add a plain fitted top in a neutral colour that suits the outfit under any jacket. ')
-    + (items.some((i) => ['bottom', 'dress', 'sport'].includes(i.category)) ? '' : 'No bottoms are listed, so add simple neutral trousers that suit the outfit. ')
-    + `Full body from the top of the hair to the shoes, centred, standing in a relaxed street-style pose, ${items.some((i) => i.category === 'bag') ? 'one hand holding the bag' : 'one hand lightly touching the hair'}. `
-    + (items.some((i) => ['bag', 'accessory'].includes(i.category)) ? '' : 'No bag and no extra accessories: only the listed clothes. ')
-    + 'Plain soft light-grey seamless studio background, soft natural shadow on the floor, clean high-end e-commerce photography, sharp detail on the clothes. '
-    + 'Fully dressed. No real face, no text, no logo, no watermark.';
+  const hasBag = items.some((i) => i.category === 'bag');
+  const prompt = 'Outfit inspiration lookbook photo in the style of a Korean fashion e-commerce flat studio shot. '
+    + 'A stylised fashion figure with glossy porcelain-white mannequin skin and a smooth, blank, faceless white face '
+    + '(only the faintest hint of nose and chin, no eyes, no mouth), long elegant limbs, standing full length. '
+    + `Real, natural human hair: ${hair}, falling naturally around the face and shoulders with a few loose strands. `
+    + `The figure's build follows ${bodyText}, kept elegant and natural. `
+    + `Outfit, worn exactly as in the reference photos${refs.length ? ` (${shown})` : ''}${others.length ? `${refs.length ? ', plus' : ':'} ${others.join(', ')}` : ''}. `
+    + 'Every garment keeps its real colour, fabric, texture, cut, length and details, and is styled the way a fashion editor would: '
+    + 'jackets worn open or slightly off the shoulder, tops tucked or layered, sleeves pushed naturally, boots or shoes clearly visible. '
+    + (items.some((i) => i.category === 'shoes') ? '' : 'No shoes are listed, so add simple shoes that suit the outfit. ')
+    + (items.some((i) => ['top', 'dress', 'sport'].includes(i.category)) ? '' : 'No top is listed, so add a plain fitted top under the jacket. ')
+    + (items.some((i) => ['bottom', 'dress', 'sport'].includes(i.category)) ? '' : 'No bottoms are listed, so add simple trousers that suit the outfit. ')
+    + `Relaxed, confident street-style pose with the weight on one leg, ${hasBag ? 'the bag on the shoulder or in one hand' : 'one hand raised lightly to the hair or collar'}. `
+    + (items.some((i) => ['bag', 'accessory'].includes(i.category)) ? '' : 'No bag and no extra accessories. ')
+    + 'Pure clean white to very light grey studio background, soft even light, a very soft shadow under the feet, the figure centred with space around it, '
+    + 'crisp high-resolution detail on the clothes. No text, no logo, no watermark, no frame.';
 
   let img = null as null | { mime: string; bytes: Uint8Array; source: string };
   if (canCF) img = await cloudflareImage(prompt, refs);
