@@ -655,7 +655,10 @@ async function outfitLook(userId: string, body: { item_ids?: unknown; refs?: unk
     + `It is wearing this exact outfit${refs.length ? `: ${shown}` : ''}${others.length ? `${refs.length ? ', plus' : ':'} ${others.join(', ')}` : ''}. `
     + 'Copy every garment faithfully from its reference image: same colour, pattern, fabric, cut, length and details, layered and worn naturally. '
     + (items.some((i) => i.category === 'shoes') ? '' : 'No shoes are listed, so add simple neutral shoes that suit the outfit. ')
-    + 'Full body from the top of the hair to the shoes, centred, standing in a relaxed street-style pose, one hand lightly touching the hair or holding the bag. '
+    + (items.some((i) => ['top', 'dress', 'sport'].includes(i.category)) ? '' : 'No top is listed, so add a plain fitted top in a neutral colour that suits the outfit under any jacket. ')
+    + (items.some((i) => ['bottom', 'dress', 'sport'].includes(i.category)) ? '' : 'No bottoms are listed, so add simple neutral trousers that suit the outfit. ')
+    + `Full body from the top of the hair to the shoes, centred, standing in a relaxed street-style pose, ${items.some((i) => i.category === 'bag') ? 'one hand holding the bag' : 'one hand lightly touching the hair'}. `
+    + (items.some((i) => ['bag', 'accessory'].includes(i.category)) ? '' : 'No bag and no extra accessories: only the listed clothes. ')
     + 'Plain soft light-grey seamless studio background, soft natural shadow on the floor, clean high-end e-commerce photography, sharp detail on the clothes. '
     + 'Fully dressed. No real face, no text, no logo, no watermark.';
 
