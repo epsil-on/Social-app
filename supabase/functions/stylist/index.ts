@@ -279,7 +279,8 @@ Deno.serve(async (req) => {
     const dateLabel = new Date(day + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', month: 'long', day: 'numeric' });
     const earlier = (cached?.outfits || []).map((o: { item_ids: string[] }) => o.item_ids.map((id) => code.get(id)).filter(Boolean));
     const avoid = force && cached ? `Avoid repeating these earlier combinations: ${JSON.stringify(earlier)}.` : '';
-    const text = await ask(ai,
+    let text = '{"outfits":[]}';
+    try { text = await ask(ai,
       'You are a warm, practical personal fashion advisor. You only use clothes the person owns. Reply with JSON only.',
       once([{ text:
 `Person: ${JSON.stringify(person)}
@@ -288,8 +289,9 @@ Today is ${dateLabel}.
 Create 8 different outfits for today using only the item ids from the closet (like \"i3\"). Vary them: use as many different tops, bottoms and dresses as you can, and never repeat the same combination.
 Rules: each outfit has either one "dress" or one "top" plus one "bottom"; add at most one "outerwear", one "shoes", and up to two of "accessory"/"bag" when they fit. Respect preferred styles, vibe and fit, flatter their colouring and body shape, use favourite colours and avoid the colours to avoid. Order from best to good. ${avoid}
 Return JSON: {"outfits":[{"title": string (max 4 words), "item_ids": string[], "why": string (max 25 words, friendly, second person)}]}` }]),
-      2000, true, OUTFITS_SCHEMA);
-    const parsed = parseJson(text);
+      2000, true, OUTFITS_SCHEMA); } catch (e) { console.log('outfits: stylist unavailable, using closet combinations', String(e)); }
+    let parsed: { outfits?: unknown[] } = { outfits: [] };
+    try { parsed = parseJson(text); } catch { /* keep the closet combinations */ }
     const byId = new Map((items || []).map((i) => [i.id, i]));
     const seen = new Set<string>(force ? (cached?.outfits || []).map((o: { item_ids: string[] }) => o.item_ids.slice().sort().join(',')) : []);
     const outfits: { title: string; item_ids: string[]; why: string }[] = [];
