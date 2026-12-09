@@ -633,6 +633,7 @@ async function outfitLook(userId: string, body: { item_ids?: unknown; refs?: unk
   let img = null as null | { mime: string; bytes: Uint8Array; source: string };
   if (canCF) img = await cloudflareImage(prompt, refs);
   if (!img && geminiKey) img = await geminiImage(geminiKey, prompt, refs);
+  if (!img && !canCF) return json({ error: 'not_configured', message: 'Outfit photos are not connected yet.' }, 503);
   if (!img) return json({ error: 'busy', message: 'Your stylist could not create this look right now. Try again in a minute.' }, 503);
 
   // a new picture replaces any older one for the same outfit and body
