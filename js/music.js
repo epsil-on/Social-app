@@ -3,6 +3,7 @@ import { sb, state, h, icon, go, toast, fail, confirmDialog, debounce, compact, 
 import { player as gp } from './player.js';
 import { sendToChats } from './feed.js';
 import { openStoryWith } from './create.js';
+import { isOffline } from './offline.js';
 
 // Deezer's public API has no CORS headers, so it is read through JSONP.
 function deezer(path, params = {}) {
@@ -448,6 +449,7 @@ function freeList(player, getQuery, { perArtist: cap = 2 } = {}) {
 }
 
 export async function viewMusic(root, cleanups) {
+  if (isOffline()) return viewDownloads(root, cleanups);   // without internet only downloaded songs can play
   const player = P;
   const input = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search songs and artists', autocomplete: 'off', enterkeyhint: 'search' });
   const clearBtn = h('button', { class: 'mu-clear', 'aria-label': 'Clear search', hidden: true }, icon('x', 16));

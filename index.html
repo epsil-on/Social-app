@@ -1267,6 +1267,14 @@ body.in-dms .brand-caret{display:none}
 .legend i{width:12px;height:12px;border-radius:50%;display:inline-block}
 .legend i.period{background:#e0245e} .legend i.predicted{border:2px dashed #e0245e}
 .legend i.fertile{background:rgba(47,91,234,.25)} .legend i.ovulation{background:var(--accent)}
+/* offline */
+.offline-bar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--nav-h) + 10px + env(safe-area-inset-bottom));z-index:150;display:flex;align-items:center;gap:7px;padding:7px 13px;border-radius:999px;background:var(--navy);color:var(--cream);font-size:12.5px;font-weight:600;box-shadow:0 4px 14px rgba(20,33,61,.25);white-space:nowrap;pointer-events:none}
+.offline-bar[hidden]{display:none}
+body.is-offline .toast{bottom:calc(var(--nav-h) + 58px + env(safe-area-inset-bottom))}
+body.chat-mode .offline-bar{bottom:calc(76px + env(safe-area-inset-bottom))}
+.offline-card{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:56px 28px}
+.offline-card p{max-width:300px;margin:0 0 8px}
+.offline-ic{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:var(--cream);color:var(--brown)}
 </style>
 </head>
 <body>

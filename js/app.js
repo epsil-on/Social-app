@@ -1,5 +1,6 @@
 // App shell: auth, routing, navigation, badges, realtime alerts.
 import { sb, state, h, icon, go, toast, fail, modal, busy, debounce, avatar, APP_NAME } from './core.js';
+import { isOffline, isNetworkError, onConnectionChange, setOfflineUser, forgetUser } from './offline.js';
 import { viewFeed, viewPost, viewReels, viewSaved, openFeedMenu } from './feed.js';
 import { viewNoteComposer } from './notes.js';
 import { viewCreateMedia } from './create.js';
@@ -212,8 +213,32 @@ async function render() {
     await view(main, local, ...match.slice(1).filter(Boolean));
     if (token !== renderToken) { local.forEach(fn => { try { fn(); } catch {} }); return; }
     cleanups.push(...local);
-  } catch (e) { fail(e); }
+  } catch (e) {
+    if (token === renderToken && (isOffline() || isNetworkError(e))) main.replaceChildren(offlineCard());
+    else fail(e);
+  }
 }
+
+// Shown in place of a page that needs the internet and was never saved on this phone
+function offlineCard() {
+  return h('div', { class: 'offline-card' },
+    h('div', { class: 'offline-ic' }, icon('wifiOff', 30)),
+    h('strong', {}, 'You are offline'),
+    h('p', { class: 'muted small' }, 'This page has not been saved on this phone yet. Your downloaded songs and the chats you already opened still work.'),
+    h('div', { class: 'row gap center' },
+      h('button', { class: 'btn primary small', onclick: () => go('#/inbox') }, 'Messages'),
+      h('button', { class: 'btn ghost small', onclick: () => go('#/music/downloads') }, 'Downloads')));
+}
+
+// Thin bar at the top while there is no connection; the page refreshes when it comes back
+const offlineBar = h('div', { class: 'offline-bar', role: 'status', hidden: true }, icon('wifiOff', 15), 'Offline. Showing what is saved on this phone.');
+document.body.append(offlineBar);
+const showConnection = (off) => { offlineBar.hidden = !off; document.body.classList.toggle('is-offline', off); };
+showConnection(isOffline());
+onConnectionChange((off) => {
+  showConnection(off);
+  if (!off && state.me) { render(); refreshBadges(); }
+});
 window.addEventListener('hashchange', render);
 
 // ---------- boot ----------
@@ -224,10 +249,28 @@ async function loadMe(user) {
   return data;
 }
 
+// The account saved on this phone. Without internet an expired login cannot be renewed, so the
+// sign-in library reports no session while the saved one is still there: the app then opens
+// from the saved copy, and renews the login once the connection is back.
+function savedUser() {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!/^sb-.+-auth-token$/.test(k)) continue;
+      const v = JSON.parse(localStorage.getItem(k) || 'null');
+      if (v?.user?.id && v.refresh_token) return v.user;
+    }
+  } catch { /* storage blocked */ }
+  return null;
+}
+
 let booted = null;
 async function onSession(session) {
+  if (!session && savedUser()) session = { user: savedUser(), offline: true };
   if (!session) {
+    if (booted) forgetUser(booted);   // signed out: remove this account's offline copy
     booted = null; state.me = null; state.lockUnlocked = false; shell = null;
+    setOfflineUser(null);
     cleanups.forEach(fn => { try { fn(); } catch {} }); cleanups = [];
     if (globalChannel) { sb.removeChannel(globalChannel); globalChannel = null; }
     stopCalls();
@@ -237,6 +280,7 @@ async function onSession(session) {
   }
   if (booted === session.user.id) return;
   booted = session.user.id;
+  setOfflineUser(session.user.id);
   try {
     state.me = await loadMe(session.user);
     rememberCurrent();
@@ -247,7 +291,20 @@ async function onSession(session) {
     push.sync();
     refreshBadges();
     render();
-  } catch (e) { booted = null; fail(e); await sb.auth.signOut(); }
+  } catch (e) {
+    booted = null;
+    if (isOffline() || isNetworkError(e) || session.offline) {
+      // no internet and nothing saved yet: wait for the connection instead of signing out
+      document.body.className = 'auth-mode';
+      appEl.replaceChildren(h('div', { class: 'auth' }, h('h1', { class: 'brand' }, APP_NAME),
+        h('div', { class: 'card col gap center' }, h('strong', {}, 'You are offline'),
+          h('p', { class: 'muted small' }, 'Connect to the internet once so Lumen can load your account. After that it opens without internet too.'),
+          h('button', { class: 'btn primary block', onclick: () => onSession(session) }, 'Try again'))));
+      const retry = onConnectionChange((off) => { if (!off) { retry(); onSession(session); } });
+      return;
+    }
+    fail(e); await sb.auth.signOut();
+  }
 }
 
 sb.auth.onAuthStateChange((event, session) => {

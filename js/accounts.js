@@ -1,6 +1,6 @@
 // Several accounts on one device: saved sessions, switching, adding, logging out.
 import { push } from './push.js';
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { createClient } from './vendor/supabase.js';
 import { SUPABASE_URL, SUPABASE_KEY, APP_NAME } from './config.js';
 import { sb, state, h, icon, toast, fail, busy, avatar, signUrls, debounce } from './core.js';
 

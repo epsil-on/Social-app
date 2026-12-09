@@ -1,5 +1,6 @@
 // Core: Supabase client, shared state, DOM helpers, media, dialogs.
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { createClient } from './vendor/supabase.js';
+import { offlineFetch, isOffline, isNetworkError } from './offline.js';
 import { SUPABASE_URL, SUPABASE_KEY, APP_NAME } from './config.js';
 
 export { APP_NAME };
@@ -14,6 +15,7 @@ const safeStorage = {
 
 export const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { storage: safeStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  global: { fetch: offlineFetch },   // keeps a copy of what was read, for use without internet
 });
 
 export const state = {
@@ -116,6 +118,7 @@ const P = {
   filter: '<circle cx="9" cy="9" r="5.5"/><circle cx="15" cy="9" r="5.5"/><circle cx="12" cy="15" r="5.5"/>',
   faceScan: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9.5 9.5v1M14.5 9.5v1"/><path d="M9.5 14.5c1.4 1.2 3.6 1.2 5 0"/>',
   star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
+  wifiOff: '<path d="M2 8.8a15 15 0 0 1 4.2-2.6M10.7 5.1A15 15 0 0 1 22 8.8M5 12.6a10 10 0 0 1 3.9-2.2M15.5 10.6a10 10 0 0 1 3.5 2M8.6 16.1a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.6" r="1" fill="currentColor"/><path d="m3 3 18 18"/>',
   pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
   link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
 };
@@ -161,7 +164,16 @@ export function toast(msg, kind = '') {
   setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, 2800);
 }
 export function errMsg(e) { return e?.message || e?.error_description || String(e); }
-export function fail(e) { console.error(e); toast(errMsg(e), 'error'); }
+let offlineToastAt = 0;
+export function fail(e) {
+  console.error(e);
+  if (isOffline() || isNetworkError(e)) {
+    // one calm notice instead of an error for every request that needs the internet
+    if (Date.now() - offlineToastAt > 8000) { offlineToastAt = Date.now(); toast('You are offline. This needs an internet connection.'); }
+    return;
+  }
+  toast(errMsg(e), 'error');
+}
 
 export function modal(title, body, { onClose, wide } = {}) {
   const close = () => { wrap.remove(); onClose && onClose(); };
