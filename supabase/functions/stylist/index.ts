@@ -21,7 +21,7 @@ const MAX_CHAT_PER_DAY = 60;
 type Part = { text: string } | { image: string } | { inline: { mime: string; data: string } };   // image = URL to fetch
 type Turn = { role: 'user' | 'assistant'; parts: Part[] };
 const GEMINI_MODELS = (Deno.env.get('GEMINI_MODEL') || 'gemini-flash-lite-latest,gemini-flash-latest,gemini-2.5-flash-lite').split(',');
-const GEMINI_TIMEOUT_MS = 20000;   // a stuck model is skipped so the user never waits minutes
+const GEMINI_TIMEOUT_MS = 30000;   // a stuck model is skipped so the user never waits minutes
 const CLAUDE_MODEL = Deno.env.get('STYLIST_MODEL') || 'claude-haiku-5-5';
 
 function provider() {
@@ -133,8 +133,9 @@ const FACE_SCHEMA = { type: 'OBJECT', properties: {
   face_shape: { type: 'STRING', enum: ['oval', 'round', 'square', 'heart', 'diamond', 'oblong', 'triangle'] },
   shape_reason: STR, undertone: { type: 'STRING', enum: ['warm', 'cool', 'neutral', 'olive'] },
   contrast: { type: 'STRING', enum: ['low', 'medium', 'high'] }, season: STR,
-  summary: STR, best_colors: SWATCHES, avoid_colors: SWATCHES, metals: STR,
-  necklines: STRS, hair: STRS, glasses: STRS, accessories: STRS,
+  summary: STR, best_colors: SWATCHES, best_neutrals: SWATCHES, avoid_colors: SWATCHES, beauty_colors: SWATCHES, metals: STR,
+  necklines: STRS, hair: STRS, hair_colors: STRS, glasses: STRS, earrings: STRS, necklaces: STRS, hats_scarves: STRS,
+  patterns: STRS, beauty: STRS, avoid_tips: STRS, combos: STRS,
 }, required: ['face_found'] };
 const ITEM_SCHEMA = { type: 'OBJECT', properties: { main_color: STR, colors: STRS, pattern: STR, material: STR, style: STRS,
   formality: STR, season: STRS, description: STR }, required: ['main_color', 'formality', 'description'] };
@@ -385,7 +386,7 @@ LANGUAGE
 WHAT YOU KNOW (private reference: use it, never repeat it as data)
 - The person: ${JSON.stringify(person)}
 - Their closet (only these clothes are theirs): ${JSON.stringify(catalog)}
-${face ? `- Their face reading: ${JSON.stringify({ face_shape: face.face_shape, undertone: face.undertone, contrast: face.contrast, season: face.season, best_colors: face.best_colors, avoid_colors: face.avoid_colors, metals: face.metals, necklines: face.necklines })}. Lean on these colours and necklines when you pick outfits.` : '- No face reading yet. When colours or what suits their face come up, you can suggest the "Read my face" option in the chat (once).'}
+${face ? `- Their face reading: ${JSON.stringify({ face_shape: face.face_shape, undertone: face.undertone, contrast: face.contrast, season: face.season, best_colors: face.best_colors, best_neutrals: face.best_neutrals, avoid_colors: face.avoid_colors, metals: face.metals, necklines: face.necklines, hair: face.hair, glasses: face.glasses, combos: face.combos })}. Lean on these colours and necklines when you pick outfits.` : '- No face reading yet. When colours or what suits their face come up, you can suggest the "Read my face" option in the chat (once).'}
 RULES
 - When you suggest something from their closet, put the exact item ids in "item_ids". If they lack a piece, describe what would help, without brands or prices.
 - Never judge their body, weight, age or looks. No medical or diet advice. Stay on clothes, style, colours, grooming and occasions.
@@ -409,11 +410,16 @@ async function faceReading(userId: string, body: { image?: string; lang?: string
   if ((count || 0) >= MAX_FACE_PER_DAY) return json({ error: 'limit', message: 'You have had a few face readings today. Try again tomorrow.' }, 429);
 
   // language: their latest chat message, else the phone's language
-  const [{ data: lastUser }, { data: settings }, { data: me }] = await Promise.all([
+  const [{ data: lastUser }, { data: settings }, { data: me }, { data: priv }] = await Promise.all([
     admin.from('stylist_messages').select('body').eq('user_id', userId).eq('role', 'user').is('card', null).order('created_at', { ascending: false }).limit(1).maybeSingle(),
     admin.from('stylist_settings').select('nickname').eq('user_id', userId).maybeSingle(),
     admin.from('profiles').select('full_name,username').eq('id', userId).maybeSingle(),
+    admin.from('user_private').select('gender').eq('user_id', userId).maybeSingle(),
   ]);
+  const gender = String(priv?.gender || '').toLowerCase();
+  const beautyKind = /^(male|man|m)$/.test(gender) ? 'grooming: beard and moustache shapes, sideburns and haircut lines that flatter this face shape'
+    : /^(female|woman|f)$/.test(gender) ? 'makeup: where to place blush, contour and highlight for this face shape, brow shape, and which lipstick shades suit them'
+    : 'makeup or grooming: blush and brow shape, or beard shape, whichever fits the person in the photo';
   const lang = (lastUser?.body && detectLanguage(lastUser.body)) || LANG_NAMES[String(body.lang || '').slice(0, 2).toLowerCase()] || 'English';
   const firstName = String(me?.full_name || me?.username || '').split(' ')[0];
   const voice = settings?.nickname ? `You are ${settings.nickname}, their personal stylist.` : 'You are their personal stylist.';
@@ -422,9 +428,17 @@ async function faceReading(userId: string, body: { image?: string; lang?: string
 How to read it:
 - Face shape from proportions: forehead, cheekbone and jaw width, face length, jaw angle and chin. Choose the closest of: oval, round, square, heart, diamond, oblong, triangle. Give the visible reason in one short sentence.
 - Colouring from skin undertone (warm, cool, neutral, olive: look at the skin, veins if visible, hair and eye colour), and contrast between hair, skin and eyes (low, medium, high). Name the colour season (for example "Deep Autumn", "Clear Winter", "Soft Summer", "Light Spring").
-- best_colors: 8 colours that flatter them, avoid_colors: 4 that wash them out or clash, each with a short name and an accurate #RRGGBB hex.
-- metals: gold, silver, rose gold or both, in a few words.
-- necklines, hair, glasses, accessories: 3 short, concrete tips each that flatter this face shape.
+Be generous and specific: this is a full consultation, not a teaser. Every tip names a concrete thing and says why in a few words.
+- best_colors: 12 colours that light up their face (mix of brights and deeper shades), best_neutrals: 5 neutrals for basics (coats, trousers, bags), avoid_colors: 6 colours that wash them out or clash. Each with a short name and an accurate #RRGGBB hex.
+- beauty_colors: 5 shades for lips, blush or brows (or, for a beard wearer, 0 to 5 accent shades) with name and hex.
+- metals: gold, silver, rose gold or a mix, in a few words.
+- necklines: 5 necklines and collars that flatter this face shape.
+- hair: 5 haircuts or styling ideas. hair_colors: 4 hair colour ideas that suit their colouring (subtle to bold).
+- glasses: 4 frame shapes and materials. earrings: 4 earring styles. necklaces: 3 necklace lengths or styles. hats_scarves: 3 hats, caps or scarves.
+- patterns: 4 prints, pattern scales and fabrics that suit their contrast level.
+- beauty: 5 tips for ${beautyKind}.
+- avoid_tips: 5 things that fight this face shape or colouring (cuts, necklines, frames, shades), each with the reason.
+- combos: 4 ready colour combinations from their palette, such as "camel coat + rust knit + cream jeans".
 - summary: 2 or 3 warm, personal sentences speaking to them directly${firstName ? ` (their name is ${firstName})` : ''}: what stands out about their colouring and the one thing to try first.
 Strict rules:
 - Never rate or comment on attractiveness, weight, age, skin conditions, or guess race, ethnicity or religion. Only shape, colouring and style.
@@ -435,7 +449,7 @@ Return JSON only.`;
 
   let result: Record<string, unknown>;
   try {
-    const text = await ask(ai, system, once([{ inline: { mime: m[1], data: m[2] } }, { text: 'Here is my selfie. Read my face shape and colours, please.' }]), 2200, true, FACE_SCHEMA);
+    const text = await ask(ai, system, once([{ inline: { mime: m[1], data: m[2] } }, { text: 'Here is my selfie. Read my face shape and colours, please.' }]), 5000, true, FACE_SCHEMA);
     result = parseJson(text);
   } catch (e) {
     console.error('face reading failed', e);
@@ -446,14 +460,17 @@ Return JSON only.`;
   const swatches = (list: unknown, max: number) => (Array.isArray(list) ? list : [])
     .map((c: { name?: unknown; hex?: unknown }) => ({ name: String(c?.name || '').slice(0, 40), hex: hex(c?.hex) }))
     .filter((c) => c.name && c.hex).slice(0, max);
-  const tips = (list: unknown) => (Array.isArray(list) ? list : []).map((t) => String(t).slice(0, 140)).filter(Boolean).slice(0, 4);
+  const tips = (list: unknown) => (Array.isArray(list) ? list : []).map((t) => String(t).slice(0, 160)).filter(Boolean).slice(0, 6);
   const SHAPES = ['oval', 'round', 'square', 'heart', 'diamond', 'oblong', 'triangle'];
   const ok = result.face_found === true && SHAPES.includes(String(result.face_shape));
   const card = ok ? {
     type: 'face', face_found: true, face_shape: String(result.face_shape), shape_reason: String(result.shape_reason || '').slice(0, 220),
     undertone: String(result.undertone || ''), contrast: String(result.contrast || ''), season: String(result.season || '').slice(0, 40),
-    best_colors: swatches(result.best_colors, 8), avoid_colors: swatches(result.avoid_colors, 5), metals: String(result.metals || '').slice(0, 120),
-    necklines: tips(result.necklines), hair: tips(result.hair), glasses: tips(result.glasses), accessories: tips(result.accessories), lang,
+    best_colors: swatches(result.best_colors, 12), best_neutrals: swatches(result.best_neutrals, 6), avoid_colors: swatches(result.avoid_colors, 8),
+    beauty_colors: swatches(result.beauty_colors, 6), metals: String(result.metals || '').slice(0, 120),
+    necklines: tips(result.necklines), hair: tips(result.hair), hair_colors: tips(result.hair_colors), glasses: tips(result.glasses),
+    earrings: tips(result.earrings), necklaces: tips(result.necklaces), hats_scarves: tips(result.hats_scarves), patterns: tips(result.patterns),
+    beauty: tips(result.beauty), avoid_tips: tips(result.avoid_tips), combos: tips(result.combos), lang,
   } : { type: 'face', face_found: false, lang };
   const summary = String((ok ? result.summary : result.problem) || '').trim().slice(0, 1200)
     || (ok ? 'Here is your face reading.' : 'I could not see one clear face in that photo. Try a selfie facing the camera in daylight, with your hair off your face.');

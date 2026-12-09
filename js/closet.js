@@ -418,8 +418,12 @@ function faceCard(c) {
   if (!c?.face_found) return null;
   const swatch = (x, avoid) => h('div', { class: 'fr-sw' + (avoid ? ' avoid' : '') },
     h('span', { class: 'fr-dot', style: `background:${x.hex}` }), h('span', { class: 'fr-sw-name' }, x.name));
-  const tips = (title, list) => list?.length ? h('div', { class: 'fr-tips' }, h('div', { class: 'fr-label' }, title),
-    h('ul', {}, list.map(t => h('li', {}, t)))) : null;
+  const swatches = (title, list, avoid) => list?.length ? h('div', { class: 'fr-block' }, h('div', { class: 'fr-label' }, title),
+    h('div', { class: 'fr-swatches' }, list.map(x => swatch(x, avoid)))) : null;
+  const list = (items) => h('ul', {}, items.map(t => h('li', {}, t)));
+  // longer advice folds into sections so the card stays easy to scroll
+  const section = (title, items, open) => items?.length ? h('details', { class: 'fr-sec', ...(open ? { open: '' } : {}) },
+    h('summary', {}, h('span', {}, title), h('span', { class: 'fr-count' }, String(items.length)), icon('chevDown', 16)), list(items)) : null;
   return h('div', { class: 'face-card' },
     h('div', { class: 'fr-top' },
       h('div', { class: 'fr-shape' }, h('span', { class: 'fr-shape-ic ' + c.face_shape }), h('div', {},
@@ -430,11 +434,24 @@ function faceCard(c) {
       c.undertone ? h('span', { class: 'fr-chip' }, cap(c.undertone) + ' undertone') : null,
       c.contrast ? h('span', { class: 'fr-chip' }, cap(c.contrast) + ' contrast') : null,
       c.metals ? h('span', { class: 'fr-chip' }, c.metals) : null),
-    c.best_colors?.length ? h('div', { class: 'fr-block' }, h('div', { class: 'fr-label' }, 'Your best colours'),
-      h('div', { class: 'fr-swatches' }, c.best_colors.map(x => swatch(x)))) : null,
-    c.avoid_colors?.length ? h('div', { class: 'fr-block' }, h('div', { class: 'fr-label' }, 'Colours to avoid'),
-      h('div', { class: 'fr-swatches' }, c.avoid_colors.map(x => swatch(x, true)))) : null,
-    tips('Necklines', c.necklines), tips('Hair', c.hair), tips('Glasses', c.glasses), tips('Accessories', c.accessories));
+    swatches('Your best colours', c.best_colors),
+    swatches('Best neutrals', c.best_neutrals),
+    swatches('Colours to avoid', c.avoid_colors, true),
+    swatches('Lip, blush and brow shades', c.beauty_colors),
+    c.combos?.length ? h('div', { class: 'fr-block' }, h('div', { class: 'fr-label' }, 'Outfit colour combos'),
+      h('div', { class: 'fr-combos' }, c.combos.map(t => h('span', { class: 'fr-combo' }, t)))) : null,
+    h('div', { class: 'fr-secs' },
+      section('Necklines and collars', c.necklines, true),
+      section('Haircuts and styling', c.hair),
+      section('Hair colour ideas', c.hair_colors),
+      section('Glasses', c.glasses),
+      section('Earrings', c.earrings),
+      section('Necklaces', c.necklaces),
+      section('Hats and scarves', c.hats_scarves),
+      section('Prints and fabrics', c.patterns),
+      section('Makeup and grooming', c.beauty),
+      section('What to avoid', c.avoid_tips),
+      section('Accessories', c.accessories)));     // older readings
 }
 
 // A stylist answer should be plain text. Older answers were sometimes saved with the model's
