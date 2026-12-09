@@ -1069,6 +1069,21 @@ body.in-dms .brand-caret{display:none}
 .pick-card{flex:1;min-height:240px;border-radius:20px;background:var(--bg2);padding:14px;display:flex;align-items:center;justify-content:center;margin:8px 0 14px}
 .pick-empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;color:var(--muted);max-width:280px;padding:20px;margin-left:auto;margin-right:auto;box-sizing:border-box;width:100%}
 .pick-empty strong{color:var(--fg)}
+.look-box{margin:0;width:100%;border-radius:16px;overflow:hidden;position:relative;background:var(--bg)}
+.look-cta{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:22px 16px;border:1px dashed var(--line)}
+.look-cta .ic{color:var(--navy2)}
+.look-cta p{margin:0 0 4px;max-width:300px}
+@media (prefers-color-scheme: dark){.look-cta .ic{color:var(--latte)}}
+.look-loading{aspect-ratio:3/4;display:grid;place-items:center}
+.look-shimmer{position:absolute;inset:0;background:linear-gradient(100deg,var(--bg2) 30%,rgba(216,180,142,.25) 50%,var(--bg2) 70%);background-size:220% 100%;animation:lookShimmer 1.6s linear infinite}
+@keyframes lookShimmer{to{background-position:-120% 0}}
+.look-loading-text{position:relative;display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;padding:8px 14px;border-radius:14px;background:var(--bg)}
+.look-ready img{display:block;width:100%;aspect-ratio:3/4;object-fit:cover;cursor:zoom-in;background:var(--bg2)}
+.look-actions{position:absolute;right:10px;bottom:10px;display:flex;gap:8px}
+.look-btn{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;color:#fff;background:rgba(20,33,61,.55);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.look-pieces-label{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-top:4px}
+.look-full{display:block;width:100%;max-height:78vh;object-fit:contain;border-radius:12px}
+@media (prefers-reduced-motion:reduce){.look-shimmer{animation:none}}
 .pick-grid{display:grid;gap:8px;width:100%;grid-template-columns:repeat(3,1fr);align-self:flex-start}
 .pick-grid.n2{grid-template-columns:repeat(2,1fr)}
 .pick-grid.n1{grid-template-columns:1fr;max-width:240px}

@@ -39,6 +39,26 @@ function suggestions(items, count = 6) {
   }
   return out;
 }
+// Garment photos are shrunk on the phone (the image model takes references under 512 px)
+function smallRef(url) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const k = Math.min(1, 500 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+      try { resolve(c.toDataURL('image/jpeg', 0.85)); } catch { resolve(null); }
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+// which pieces go in as photos (the model takes 4); the rest are described in words
+const REF_ORDER = ['dress', 'top', 'bottom', 'outerwear', 'shoes', 'bag', 'accessory', 'sport'];
+const lookKey = (o) => o.items.map(i => i.id).sort().join(',');
+
 // Bars under the circles: All shows the chosen outfit, the rest show clothes of that type
 const BARS = [['all', 'All'], ['shoes', 'Shoes', ['shoes']], ['shirts', 'Shirts', ['top']], ['pants', 'Pants', ['bottom']],
   ['accessories', 'Accessories', ['accessory', 'bag']], ['dresses', 'Dresses', ['dress']]];
@@ -65,6 +85,7 @@ export async function viewCloset(root) {
 
   const [items, { data: sp }] = await Promise.all([loadItems(), sb.from('style_profiles').select('user_id').eq('user_id', state.me.id).maybeSingle()]);
   let outfits = [], ai = false, sel = 0, bar = 'all';
+  const looks = new Map();   // outfit key -> { state: 'loading' | 'ready' | 'error', url, message, code }
   const get = await signUrls(items.map(i => i.image_path));
   const byId = new Map(items.map(i => [i.id, i]));
   const hasWearable = items.some(i => ['top', 'bottom', 'dress'].includes(i.category));
@@ -105,7 +126,7 @@ export async function viewCloset(root) {
       const o = oo.items;
       const main = o.find(i => ['dress', 'top'].includes(i.category)) || o[0];
       const second = o.find(i => i !== main && ['bottom', 'shoes', 'outerwear'].includes(i.category));
-      return h('button', { class: 'sugg' + (k === sel ? ' on' : ''), 'aria-label': 'Outfit ' + (k + 1), onclick: () => { sel = k; bar = 'all'; draw(); } },
+      return h('button', { class: 'sugg' + (k === sel ? ' on' : ''), 'aria-label': 'Outfit ' + (k + 1), onclick: () => { sel = k; bar = 'all'; draw(); makeLook(oo); } },
         h('img', { src: get(main.image_path), alt: '' }),
         second ? h('img', { class: 'sugg-2', src: get(second.image_path), alt: '' }) : null);
     }));
@@ -125,8 +146,10 @@ export async function viewCloset(root) {
         return;
       }
       card.replaceChildren(h('div', { class: 'col gap w100' },
+        lookView(chosen),
         chosen.title ? h('div', { class: 'outfit-head' }, h('strong', {}, chosen.title), chosen.why ? h('p', { class: 'small muted' }, chosen.why) : null) : null,
-        h('div', { class: 'pick-grid n' + outfit.length }, outfit.map(i =>
+        h('div', { class: 'look-pieces-label' }, `Pieces in this look (${outfit.length})`),
+        h('div', { class: 'pick-grid n' + Math.min(outfit.length, 3) }, outfit.map(i =>
           h('figure', { class: 'pick-item' }, h('img', { src: get(i.image_path), alt: i.name || catLabel(i.category) }),
             h('figcaption', { class: 'small' }, i.name || catLabel(i.category)))))));
       return;
@@ -144,6 +167,49 @@ export async function viewCloset(root) {
         h('figcaption', { class: 'small' }, i.name || catLabel(i.category))))));
   }
   function draw() { drawCircles(); drawBars(); drawCard(); }
+
+  // ---- the look: the outfit shown on a body like the user's ----
+  function lookView(o) {
+    const L = looks.get(lookKey(o));
+    if (!sp) return h('div', { class: 'look-box look-cta' },
+      icon('user', 30), h('strong', {}, 'See this outfit on your body type'),
+      h('p', { class: 'muted small' }, 'Add your height, weight and body shape and your stylist will show each outfit on someone built like you.'),
+      h('button', { class: 'btn primary small', onclick: () => go('#/closet/profile') }, 'Fill in style profile'));
+    if (!L) return h('div', { class: 'look-box look-cta' },
+      icon('user', 30), h('strong', {}, 'See it on you'),
+      h('p', { class: 'muted small' }, 'Your stylist creates a full-body photo of this outfit on someone with your height, weight and body shape.'),
+      h('button', { class: 'btn primary small', onclick: () => makeLook(o) }, 'Create the look'));
+    if (L.state === 'loading') return h('div', { class: 'look-box look-loading' },
+      h('div', { class: 'look-shimmer' }), h('div', { class: 'look-loading-text' }, h('span', { class: 'ai-dot' }), 'Dressing your look...'));
+    if (L.state === 'error') return h('div', { class: 'look-box look-cta' },
+      icon('info', 28), h('strong', {}, L.code === 'not_configured' ? 'Outfit photos are almost ready' : 'Could not create this look'),
+      h('p', { class: 'muted small' }, L.code === 'not_configured' ? 'This feature is being connected. Your outfit pieces are below.' : L.message),
+      L.code === 'not_configured' ? null : h('button', { class: 'btn ghost small', onclick: () => makeLook(o, true) }, 'Try again'));
+    return h('figure', { class: 'look-box look-ready' },
+      h('img', { src: L.url, alt: 'The outfit worn on your body type', onclick: () => openLook(L.url) }),
+      h('div', { class: 'look-actions' },
+        h('button', { class: 'look-btn', 'aria-label': 'Make a new version', title: 'New version', onclick: () => makeLook(o, true) }, icon('refresh', 18)),
+        h('button', { class: 'look-btn', 'aria-label': 'View full size', title: 'Full size', onclick: () => openLook(L.url) }, icon('eye', 18))));
+  }
+  function openLook(url) {
+    const m = modal('Your look', h('img', { class: 'look-full', src: url, alt: 'The outfit worn on your body type' }), { wide: true });
+    return m;
+  }
+  async function makeLook(o, again = false) {
+    if (!sp || !o?.items?.length) return;
+    const k = lookKey(o);
+    const cur = looks.get(k);
+    if (cur?.state === 'loading' || (cur?.state === 'ready' && !again)) return;
+    looks.set(k, { state: 'loading' }); drawCard();
+    const sorted = o.items.slice().sort((a, b) => REF_ORDER.indexOf(a.category) - REF_ORDER.indexOf(b.category));
+    const refs = (await Promise.all(sorted.slice(0, 4).map(async i => ({ id: i.id, image: await smallRef(get(i.image_path)) })))).filter(r => r.image);
+    const { data, error } = await sb.functions.invoke('stylist', { body: { action: 'look', item_ids: o.items.map(i => i.id), refs, again } });
+    let res = data;
+    if (error) res = await error.context?.json?.().catch(() => null) || { error: 'failed', message: error.message };
+    looks.set(k, res?.url ? { state: 'ready', url: res.url } : { state: 'error', code: res?.error, message: res?.message || 'Try again in a minute.' });
+    if (outfits[sel] && lookKey(outfits[sel]) === k && bar === 'all') drawCard();
+  }
+
   draw();
 }
 

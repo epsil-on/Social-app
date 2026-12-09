@@ -210,6 +210,7 @@ Deno.serve(async (req) => {
 
     if (body.action === 'chat') return await chat(user.id, String(body.message || ''), admin);
     if (body.action === 'face') return await faceReading(user.id, body, admin);
+    if (body.action === 'look') return await outfitLook(user.id, body, admin);
 
     // Cached outfits for the day
     const { data: cached } = await admin.from('closet_suggestions').select('*').eq('user_id', user.id).eq('day', day).maybeSingle();
@@ -483,4 +484,163 @@ Return JSON only.`;
   if (e2) throw e2;
   if (ok) await admin.from('face_readings').upsert({ user_id: userId, result: card, created_at: new Date().toISOString() });
   return json({ user: userMsg, assistant: botMsg });
+}
+
+// ---------- outfit look: a person of the user's build wearing the outfit ----------
+// Uses the real garment photos as references (shrunk on the phone to under 512 px):
+// 1) Cloudflare Workers AI, FLUX.2 [klein] (free daily allowance), needs CF_ACCOUNT_ID + CF_AI_TOKEN.
+// 2) Gemini image models, if the Gemini key has image access.
+// Results are saved, so the same outfit on the same body is only generated once.
+const IMAGE_MODELS = (Deno.env.get('GEMINI_IMAGE_MODEL') || 'gemini-3.1-flash-lite-image,gemini-3.1-flash-image,gemini-2.5-flash-image').split(',');
+const CF_IMAGE_MODEL = Deno.env.get('CF_IMAGE_MODEL') || '@cf/black-forest-labs/flux-2-klein-4b';
+const MAX_LOOKS_PER_DAY = 25;
+let geminiImageBlocked = 0;   // remembers for a while that this key has no image quota
+type Ref = { mime: string; data: string; label: string };
+
+async function sha(text: string) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  return [...d].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+}
+const b64bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+
+async function cloudflareImage(prompt: string, refs: Ref[]) {
+  const account = Deno.env.get('CF_ACCOUNT_ID'), token = Deno.env.get('CF_AI_TOKEN');
+  if (!account || !token) return null;
+  const form = new FormData();
+  form.append('prompt', prompt);
+  form.append('width', '768');
+  form.append('height', '1024');
+  refs.slice(0, 4).forEach((r, n) => form.append(`input_image_${n}`, new Blob([b64bytes(r.data)], { type: r.mime }), `ref${n}.jpg`));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const t0 = Date.now();
+    try {
+      const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${CF_IMAGE_MODEL}`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form, signal: AbortSignal.timeout(90000),
+      });
+      const txt = await r.text();
+      console.log(`look: cloudflare ${CF_IMAGE_MODEL} -> ${r.status} in ${Date.now() - t0} ms`);
+      if (r.ok) {
+        const data = JSON.parse(txt);
+        const b64 = data?.result?.image || data?.image;
+        if (b64) return { mime: 'image/jpeg', bytes: b64bytes(b64), source: 'cloudflare' };
+        console.log('look: cloudflare answer had no image', txt.slice(0, 200));
+        return null;
+      }
+      console.log('look: cloudflare error', txt.slice(0, 300));
+      if (r.status === 429 || r.status >= 500) { await sleep(2000); continue; }
+      return null;
+    } catch (_) { console.log('look: cloudflare timed out'); }
+  }
+  return null;
+}
+
+async function geminiImage(key: string, prompt: string, refs: Ref[]) {
+  if (Date.now() < geminiImageBlocked) return null;
+  const parts: unknown[] = [{ text: prompt }];
+  refs.forEach((p, n) => parts.push({ text: `Image ${n}: ${p.label}` }, { inline_data: { mime_type: p.mime, data: p.data } }));
+  for (const model of IMAGE_MODELS) {
+    const t0 = Date.now();
+    let r: Response;
+    try {
+      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model.trim()}:generateContent`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({ contents: [{ role: 'user', parts }],
+          generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '3:4' } } }),
+        signal: AbortSignal.timeout(70000),
+      });
+    } catch (_) { console.log(`look: ${model} timed out`); continue; }
+    const txt = await r.text();
+    console.log(`look: ${model} -> ${r.status} in ${Date.now() - t0} ms`);
+    if (r.ok) {
+      try {
+        const data = JSON.parse(txt);
+        const img = (data.candidates?.[0]?.content?.parts || []).find((p: { inlineData?: { data?: string } }) => p.inlineData?.data);
+        if (img) return { mime: img.inlineData.mimeType || 'image/png', bytes: b64bytes(img.inlineData.data), source: 'gemini' };
+      } catch (_) { /* fall through */ }
+      continue;
+    }
+    if (r.status === 429) { geminiImageBlocked = Date.now() + 30 * 60 * 1000; return null; }   // no image quota on this key
+    if (r.status === 400 || r.status === 403) return null;
+  }
+  return null;
+}
+
+function describeItem(i: { category: string; name?: string | null; ai_desc?: Record<string, unknown> | null }) {
+  const d = i.ai_desc || {};
+  const bits = [d.main_color, d.pattern && d.pattern !== 'solid' ? d.pattern : '', d.material, i.name || '', d.description || '']
+    .map((x) => String(x || '').trim()).filter(Boolean);
+  const kind: Record<string, string> = { top: 'top', bottom: 'trousers or skirt', dress: 'dress', outerwear: 'jacket or coat', shoes: 'shoes', bag: 'bag', accessory: 'accessory', sport: 'sportswear' };
+  return `${kind[i.category] || i.category}${bits.length ? ` (${[...new Set(bits)].join(', ')})` : ''}`;
+}
+
+async function outfitLook(userId: string, body: { item_ids?: unknown; refs?: unknown; again?: boolean }, admin: ReturnType<typeof createClient>) {
+  const ids = [...new Set((Array.isArray(body.item_ids) ? body.item_ids : []).map(String))].slice(0, 8);
+  if (!ids.length) return json({ error: 'bad_outfit', message: 'Pick an outfit first.' }, 400);
+  const [{ data: items }, { data: profile }, { data: priv }] = await Promise.all([
+    admin.from('closet_items').select('id,category,name,ai_desc').eq('owner_id', userId).in('id', ids),
+    admin.from('style_profiles').select('height_cm,weight_kg,body_shape,skin_tone,hair_color,fit').eq('user_id', userId).maybeSingle(),
+    admin.from('user_private').select('gender').eq('user_id', userId).maybeSingle(),
+  ]);
+  if (!items?.length || items.length !== ids.length) return json({ error: 'bad_outfit', message: 'Some of these clothes are no longer in your closet.' }, 400);
+  if (!profile) return json({ error: 'no_profile', message: 'Add your height, weight and body shape in your style profile so your stylist can show the look on your body type.' }, 400);
+
+  const g = String(priv?.gender || '').toLowerCase();
+  const person = /^(male|man|m)$/.test(g) ? 'man' : /^(female|woman|f)$/.test(g) ? 'woman' : 'person';
+  const h = Number(profile.height_cm), w = Number(profile.weight_kg);
+  const bmi = w / Math.pow(h / 100, 2);
+  const build = bmi < 18.5 ? 'slim, slender' : bmi < 25 ? 'average, healthy' : bmi < 30 ? 'curvy, fuller' : 'plus-size, full-figured';
+  const heightWord = h < 155 ? 'petite' : h < 165 ? 'average-height' : h < 178 ? 'tall' : 'very tall';
+  const skin = String(profile.skin_tone || '').trim(), hair = String(profile.hair_color || '').trim();
+  const bodyText = `a ${heightWord} adult ${person}, ${h} cm tall and ${w} kg, with a ${build} build${profile.body_shape ? ` and ${profile.body_shape} body shape` : ''}${skin ? `, ${skin} skin` : ''}${hair ? `, ${hair} hair` : ''}`;
+
+  const key = await sha(JSON.stringify([ids.slice().sort(), h, w, profile.body_shape, person, skin, hair]));
+  // file name: <key>.<c|g>.jpg (c = Cloudflare, g = Gemini)
+  if (!body.again) {
+    const { data: hit } = await admin.storage.from('media').list(`${userId}/looks`, { search: key, limit: 1 });
+    if (hit?.length) {
+      const path = `${userId}/looks/${hit[0].name}`;
+      const { data: signed } = await admin.storage.from('media').createSignedUrl(path, 3600);
+      if (signed?.signedUrl) return json({ url: signed.signedUrl, path, cached: true });
+    }
+  }
+  const canCF = !!(Deno.env.get('CF_ACCOUNT_ID') && Deno.env.get('CF_AI_TOKEN'));
+  const geminiKey = Deno.env.get('GEMINI_API_KEY');
+  if (!canCF && (!geminiKey || Date.now() < geminiImageBlocked))
+    return json({ error: 'not_configured', message: 'Outfit photos are not connected yet.' }, 503);
+
+  // daily limit (each saved picture counts)
+  const { data: saved } = await admin.storage.from('media').list(`${userId}/looks`, { limit: 200, sortBy: { column: 'created_at', order: 'desc' } });
+  const since = Date.now() - 24 * 3600 * 1000;
+  if ((saved || []).filter((f) => Date.parse(f.created_at || '') > since).length >= MAX_LOOKS_PER_DAY)
+    return json({ error: 'limit', message: 'You have made a lot of looks today. Try again tomorrow.' }, 429);
+
+  // reference photos sent by the phone: one per garment id, small jpegs
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const refs: (Ref & { id: string })[] = [];
+  for (const r of (Array.isArray(body.refs) ? body.refs : []).slice(0, 4) as { id?: unknown; image?: unknown }[]) {
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(r?.image || ''));
+    const item = byId.get(String(r?.id));
+    if (!m || !item || m[2].length > 400_000 || refs.some((x) => x.id === item.id)) continue;
+    refs.push({ id: item.id, mime: m[1], data: m[2], label: describeItem(item) });
+  }
+  const shown = refs.map((r, n) => `image ${n} is the ${r.label}`).join('; ');
+  const others = items.filter((i) => !refs.some((r) => r.id === i.id)).map(describeItem);
+  const prompt = `Full-body fashion photo of ${bodyText}, wearing this exact outfit${refs.length ? `: ${shown}` : ''}${others.length ? `${refs.length ? ', plus' : ':'} ${others.join(', ')}` : ''}. `
+    + 'Copy every garment faithfully from its reference image: same colour, pattern, fabric, cut, length and details, worn together naturally on the body. '
+    + 'Head to toe with the feet visible, relaxed natural standing pose, calm friendly expression, plain warm light-grey studio wall, soft daylight, realistic fashion photography, sharp focus. '
+    + 'Show this body type accurately and respectfully, not idealised, slimmed or exaggerated. Fully dressed, modest pose. No text, no logos, no watermark.';
+
+  let img = null as null | { mime: string; bytes: Uint8Array; source: string };
+  if (canCF) img = await cloudflareImage(prompt, refs);
+  if (!img && geminiKey) img = await geminiImage(geminiKey, prompt, refs);
+  if (!img) return json({ error: 'busy', message: 'Your stylist could not create this look right now. Try again in a minute.' }, 503);
+
+  // a new picture replaces any older one for the same outfit and body
+  const { data: old } = await admin.storage.from('media').list(`${userId}/looks`, { search: key, limit: 5 });
+  if (old?.length) await admin.storage.from('media').remove(old.map((f) => `${userId}/looks/${f.name}`));
+  const path = `${userId}/looks/${key}.${img.source === 'gemini' ? 'g' : 'c'}.${img.mime === 'image/png' ? 'png' : 'jpg'}`;
+  const { error: upErr } = await admin.storage.from('media').upload(path, img.bytes, { contentType: img.mime, upsert: true });
+  if (upErr) throw upErr;
+  const { data: signed } = await admin.storage.from('media').createSignedUrl(path, 3600);
+  return json({ url: signed?.signedUrl, path, cached: false });
 }
