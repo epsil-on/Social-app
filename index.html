@@ -1275,6 +1275,54 @@ body.chat-mode .offline-bar{bottom:calc(76px + env(safe-area-inset-bottom))}
 .offline-card{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:56px 28px}
 .offline-card p{max-width:300px;margin:0 0 8px}
 .offline-ic{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:var(--cream);color:var(--brown)}
+/* health: water and workouts */
+.hl .card{border-radius:16px}
+.hl-hero{display:flex;flex-direction:column;align-items:center;gap:14px;background:linear-gradient(180deg,rgba(37,57,106,.07),transparent 70%)}
+.hl-ring{position:relative;width:190px;height:190px}
+.hl-ring svg{width:100%;height:100%}
+.hl-track{fill:none;stroke:var(--bg2);stroke-width:14}
+.hl-fill{fill:none;stroke:var(--navy2);stroke-width:14;stroke-linecap:round;transition:stroke-dashoffset .5s ease}
+@media (prefers-color-scheme: dark){.hl-fill{stroke:#6d8bd6}}
+.hl-ring-text{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.hl-big{font-size:30px;font-weight:800;letter-spacing:-.5px}
+.hl-pct{margin-top:4px;font-size:12px;font-weight:700;color:var(--cognac);text-transform:uppercase;letter-spacing:.6px}
+.hl-quick{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.hl-add{display:inline-flex;align-items:center;gap:4px;padding:9px 14px;border-radius:20px;background:var(--bg2);border:1px solid var(--line);font-weight:600;font-size:14px}
+.hl-add.main{background:var(--navy);color:var(--cream);border-color:var(--navy)}
+.hl-add.ghost{background:transparent}
+.hl-add:disabled{opacity:.5}
+.hl-undo{align-self:center}
+.hl-list{display:flex;flex-direction:column}
+.hl-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.hl-row:last-child{border-bottom:0}
+.hl-dot{width:8px;height:8px;border-radius:50%;background:var(--navy2)}
+.hl-when{min-width:52px;text-align:right}
+.hl-week{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;height:120px}
+.hl-bar{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.hl-bar-col{flex:1;width:100%;max-width:26px;background:var(--bg2);border-radius:8px;display:flex;align-items:flex-end;overflow:hidden}
+.hl-bar-col i{display:block;width:100%;background:var(--latte);border-radius:8px}
+.hl-bar.met .hl-bar-col i{background:var(--navy2)}
+.hl-bar.today span{color:var(--fg);font-weight:700}
+.hl-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
+.hl-stats>div{display:flex;flex-direction:column;gap:2px;padding:10px 4px;background:var(--bg2);border-radius:12px}
+.hl-stats strong{font-size:18px}
+.hl-field{display:flex;align-items:center;gap:12px}
+.hl-num{width:auto;min-width:120px;max-width:170px}
+.hl-goalbar{display:flex;gap:5px}
+.hl-goalbar i{flex:1;height:8px;border-radius:4px;background:var(--bg2)}
+.hl-goalbar i.on{background:var(--brown)}
+.hl-days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.hl-dayc{aspect-ratio:1;max-width:40px;margin:auto;width:100%;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:600;color:var(--muted);background:var(--bg2)}
+.hl-dayc.on{background:var(--navy);color:var(--cream)}
+.hl-dayc.today{outline:2px solid var(--cognac);outline-offset:1px}
+.hl-wk{display:flex;flex-direction:column;gap:4px;text-align:left;width:100%}
+.hl-kind{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;padding:3px 8px;border-radius:8px;background:var(--cream);color:var(--brown);margin-right:8px}
+.hl-chips{display:flex;flex-wrap:wrap;gap:6px}
+.hl-chips .cat-chip.on{background:var(--navy);color:var(--cream);border-color:var(--navy)}
+.hl-ex{display:flex;flex-direction:column;gap:6px;padding:10px;border:1px solid var(--line);border-radius:12px}
+.hl-setrow{display:flex;align-items:center;gap:6px;padding:3px 0}
+.hl-setn{min-width:40px}
+.hl-set{width:78px;padding:8px}
 </style>
 </head>
 <body>

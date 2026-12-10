@@ -475,7 +475,9 @@ export async function viewNotifications(root) {
 // ---------- settings ----------
 export async function viewSettings(root) {
   const me = state.me;
-  const { data: { user } } = await sb.auth.getUser();
+  const [{ data: { user } }, { data: priv }] = await Promise.all([
+    sb.auth.getUser(), sb.from('user_private').select('gender').eq('user_id', me.id).maybeSingle()]);
+  const isFemale = priv?.gender === 'female';   // the period tracker is only offered to female accounts
   const toggle = (label, desc, key) => {
     const input = h('input', { type: 'checkbox', class: 'switch' }); input.checked = !!me[key];
     input.onchange = async () => {
@@ -555,7 +557,10 @@ export async function viewSettings(root) {
       select('Chat theme', 'dm_theme', [['default', 'Default'], ['midnight', 'Midnight'], ['forest', 'Forest'], ['sand', 'Sand'], ['rose', 'Rose']]),
       preview),
     h('h3', { class: 'section-title' }, 'Health'),
-    h('div', { class: 'group' }, link('Period tracker', () => go('#/period')))));
+    h('div', { class: 'group' },
+      isFemale ? link('Period tracker', () => go('#/period')) : null,
+      link('Water', () => go('#/water')),
+      link('Workouts', () => go('#/workouts')))));
 }
 
 function changePassword() {
@@ -584,6 +589,13 @@ const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 
 const diffDays = (a, b) => Math.round((a - b) / DAY);
 
 export async function viewPeriod(root) {
+  const { data: priv } = await sb.from('user_private').select('gender').eq('user_id', state.me.id).maybeSingle();
+  if (priv?.gender !== 'female') {
+    root.append(h('div', { class: 'pad col gap center' }, h('h2', {}, 'Period tracker'),
+      h('p', { class: 'muted' }, 'The period tracker is available for accounts set to Female in Edit profile.'),
+      h('button', { class: 'btn ghost', onclick: () => go('#/settings') }, 'Back to settings')));
+    return;
+  }
   let entries = [], prefs = { cycle_length: 28, period_length: 5 };
   let month = new Date(); month.setDate(1);
   const summary = h('div', { class: 'card' });

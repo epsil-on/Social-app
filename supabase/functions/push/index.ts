@@ -1,4 +1,4 @@
-// Sends phone notifications (Web Push) for new messages, activity and incoming calls.
+// Sends phone notifications (Web Push) for new messages, activity, incoming calls and water reminders.
 // Called by database triggers with a shared secret; never called by the app directly.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
@@ -67,13 +67,29 @@ async function forCall(id: string): Promise<Push[]> {
   return [{ user: c.callee_id, title: name(caller), body: c.video ? 'Incoming video call' : 'Incoming voice call', url: '#/inbox', tag: 'call-' + c.id, call: true }];
 }
 
+// Water reminder from the 15-minute schedule (send_water_reminders): only while below today's goal
+const litres = (ml: number) => `${(ml / 1000).toFixed(2).replace(/0$/, '').replace(/\.0$/, '')} L`;
+async function forWater(userId: string): Promise<Push[]> {
+  const { data: s } = await admin.from('health_settings').select('water_goal_ml,tz,water_reminders').eq('user_id', userId).maybeSingle();
+  if (!s?.water_reminders) return [];
+  let day: string;
+  try { day = new Intl.DateTimeFormat('en-CA', { timeZone: s.tz }).format(new Date()); } catch { day = new Date().toISOString().slice(0, 10); }
+  const { data: logs } = await admin.from('water_logs').select('amount_ml').eq('user_id', userId).eq('day', day);
+  const total = (logs || []).reduce((a, l) => a + l.amount_ml, 0), left = s.water_goal_ml - total;
+  if (left <= 0) return [];
+  const body = !total ? `Start with a glass of water. Today's goal is ${litres(s.water_goal_ml)}.`
+    : left <= s.water_goal_ml * 0.25 ? `Almost there: ${litres(total)} of ${litres(s.water_goal_ml)}. Only ${litres(left)} to go.`
+    : `You are at ${litres(total)} of ${litres(s.water_goal_ml)} today. A glass now keeps you on track.`;
+  return [{ user: userId, title: 'Time for some water', body, url: '#/water', tag: 'water' }];
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
   try {
     const cfg = await getConfig();
     if (req.headers.get('x-hook-secret') !== cfg.push_hook_secret) return new Response('Forbidden', { status: 403 });
     const { kind, id } = await req.json();
-    const pushes = kind === 'messages' ? await forMessage(id) : kind === 'notifications' ? await forNotification(id) : kind === 'calls' ? await forCall(id) : [];
+    const pushes = kind === 'messages' ? await forMessage(id) : kind === 'notifications' ? await forNotification(id) : kind === 'calls' ? await forCall(id) : kind === 'water' ? await forWater(id) : [];
     if (!pushes.length) return new Response(JSON.stringify({ sent: 0 }));
     const { data: subs } = await admin.from('push_subscriptions').select('endpoint,user_id,p256dh,auth').in('user_id', [...new Set(pushes.map((p) => p.user))]);
     let sent = 0;

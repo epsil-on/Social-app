@@ -12,6 +12,7 @@ import { viewPins, viewPin, viewBoard, viewNewPin } from './pins.js';
 import { viewMusic, viewArtist, viewDownloads, viewSavedMusic, viewUploadMusic } from './music.js';
 import { rememberCurrent } from './accounts.js';
 import { viewCloset, viewClosetAll, viewStyleProfile, viewStylistChat } from './closet.js';
+import { viewWater, viewWorkouts } from './health.js';
 
 import { viewInbox, viewChat, unlockLocked } from './dm.js';
 import { viewProfile, viewEdit, viewSearch, viewNotifications, viewSettings, viewPeriod } from './profile.js';
@@ -185,6 +186,8 @@ const routes = [
   [/^#\/settings$/, viewSettings, 'me'],
   [/^#\/edit$/, viewEdit, 'me'],
   [/^#\/period$/, viewPeriod, 'me'],
+  [/^#\/water$/, viewWater, 'me'],
+  [/^#\/workouts$/, viewWorkouts, 'me'],
 ];
 
 async function render() {

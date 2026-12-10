@@ -1469,3 +1469,7 @@ create table if not exists public.app_settings (
 );
 alter table public.app_settings enable row level security;
 revoke all on public.app_settings from anon, authenticated;
+
+-- ---------- water and workout trackers (migrations health_water_workouts, water_reminders_cron) ----------
+-- Tables health_settings, water_logs, workouts with own-row RLS; send_water_reminders() runs every
+-- 15 minutes via pg_cron and calls the push function with kind 'water' for people below their goal.
